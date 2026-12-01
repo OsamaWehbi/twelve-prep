@@ -1694,6 +1694,12 @@ function partTimer(mins, onEnd){
 function startRun({mode, section, partKey, mockId}){
   stopAudio(); if (S.run) clearTimers();
   const parts = partKey && partKey !== 'all' ? SECTIONS[section].parts.filter(p => p.key === partKey) : SECTIONS[section].parts.slice();
+  /* like the real CELPIP, a mock Listening or Reading section has one extra unscored part that looks the same as the others:
+     a second copy of one part type with new content, placed anywhere after the first part */
+  if (mode === 'mock' && (section === 'listening' || section === 'reading') && parts.length > 1) {
+    const src = pick(parts), at = 1 + Math.floor(Math.random() * parts.length);
+    parts.splice(at, 0, {...src, unscored:true});
+  }
   S.run = {mode, section, parts, idx:0, results:[], gens:{}, cache:{}, timers:[], timed: mode === 'mock' ? true : S.timed, mockId, done:false, attId:'att-' + Date.now() + '-' + rnd()};
   S.view = 'run';
   if (section !== 'speaking') { ensure(0); ensure(1); }
@@ -1712,14 +1718,14 @@ function ensure(i){
 function sectionIntro(){
   const run = S.run, sec = SECTIONS[run.section];
   const tips = {
-    listening:'Each recording plays once, then its questions appear. Use headphones or speakers and keep the volume up.',
-    reading:'Each part has its own timer. When time runs out, your answers are submitted automatically.',
+    listening:'Each recording plays once, then its questions appear. Use headphones or speakers and keep the volume up.' + (run.parts.some(p => p.unscored) ? ' Like the real test, one part is unscored, and you will not know which one, so do your best on every part.' : ''),
+    reading:'Each part has its own timer. When time runs out, your answers are submitted automatically.' + (run.parts.some(p => p.unscored) ? ' Like the real test, one part is unscored, and you will not know which one, so do your best on every part.' : ''),
     writing:'Type your answers. Aim for 150-200 words per task. Both tasks are rated once the section ends.',
     speaking:'Each task has preparation time, then speaking time. Tap Start microphone to talk, or use your keyboard’s mic key on a phone. Typing also works.'
   }[run.section];
   shell(`<div class="card" style="gap:16px">
     <p class="eyebrow">${run.mode === 'mock' ? 'Mock exam section' : 'Practice section'}</p>
-    <h2>${sec.name} · ${sec.time}</h2>
+    <h2>${sec.name} · ${run.parts.some(p => p.unscored) ? 'about 55 min' : sec.time}</h2>
     <p class="muted">${tips}</p>
     <div class="partlist">${run.parts.map(p => `<div class="partbtn" style="cursor:default"><span>${esc(p.name)}</span><span>${p.q ? p.q+' questions' : p.mins ? p.mins+' min' : (p.choose ? p.choose+'s choose · ' : '') + p.prep+'s prep · '+p.speak+'s speak'}</span></div>`).join('')}</div>
     ${C.ready && !provider() ? `<div class="note small">${errMsg({code:'no_provider'})}</div>` : '<p class="small muted">New questions are being written for you now. This can take up to a minute per part.</p>'}
@@ -1756,6 +1762,7 @@ async function loadPart(){
 function finishPart(r){
   const run = S.run;
   clearTimers(); stopAudio();
+  if (run.parts[run.idx] && run.parts[run.idx].unscored) r.unscored = true;
   run.results.push(r);
   if (run.idx < run.parts.length - 1) { run.idx++; loadPart(); }
   else endRun();
@@ -2202,12 +2209,12 @@ async function endRun(){
   renderSummary();
 }
 function summarize(run){
-  const mc = run.results.filter(r => r.type === 'mc');
+  const mc = run.results.filter(r => r.type === 'mc' && !r.unscored);
   if (mc.length) {
     const correct = mc.reduce((n,r) => n + r.correct, 0), total = mc.reduce((n,r) => n + r.total, 0);
     return {level: rawToLevel(run.section, correct, total), raw:correct, total};
   }
-  const lv2 = run.results.map(r => r.fb && r.fb.level).filter(n => Number.isFinite(n));
+  const lv2 = run.results.filter(r => !r.unscored).map(r => r.fb && r.fb.level).filter(n => Number.isFinite(n));
   return {level: lv2.length ? Math.round(lv2.reduce((a,b) => a+b, 0) / lv2.length) : null, detail: lv2.length ? lv2.map(lv).join(' · ') : 'not rated'};
 }
 async function saveRun(run){
@@ -2265,7 +2272,8 @@ function renderSummary(){
   if (mockDone) body += `<div class="card"><p class="eyebrow">Mock exam complete</p><div class="grid">${SEC_ORDER.map(s => `<div><p class="small muted">${SECTIONS[s].name}</p><span class="levelbig" style="font-size:40px">${lv(mock.sections[s].level)}</span></div>`).join('')}</div></div>`;
   run.results.forEach((r, i) => {
     if (r.type === 'mc') {
-      body += `<div class="card"><div class="row between"><h3>${esc(r.name)}</h3><span class="pill ${r.correct/r.total >= .75 ? 'good' : r.correct/r.total >= .55 ? 'warn' : 'bad'}">${r.correct}/${r.total}</span></div>
+      body += `<div class="card"><div class="row between"><h3>${esc(r.name)}${r.unscored ? ' <span class="small muted">(unscored)</span>' : ''}</h3><span class="pill ${r.correct/r.total >= .75 ? 'good' : r.correct/r.total >= .55 ? 'warn' : 'bad'}">${r.correct}/${r.total}</span></div>
+        ${r.unscored ? '<p class="small muted">This was the extra unscored part. The real test has one too, so you get used to the longer section; it did not count toward your level.</p>' : ''}
         <details><summary>Review answers</summary>${reviewHTML(r.items)}</details>
         ${r.transcript ? `<details><summary>Transcript</summary><div class="transcript small">${r.transcript.map(l => `<p><b>${esc(l.speaker)}:</b> ${esc(l.text)}</p>`).join('')}</div></details>` : ''}</div>`;
     } else body += fbHTML(r, i);

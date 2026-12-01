@@ -220,13 +220,13 @@ select.plain{font:inherit;padding:6px 10px;border-radius:8px;border:1px solid va
 /* ---------- constants ---------- */
 const SEC_ORDER = ['listening','reading','writing','speaking'];
 const SECTIONS = {
-  listening:{name:'Listening',color:'var(--c-l)',time:'about 47 min',parts:[
-    {key:'L1',name:'Part 1 · Problem Solving',q:8,segs:[3,2,3],words:'550-650',speakers:'Exactly 2 speakers.',desc:'A conversation between two people in which one person has a problem and the other helps to solve it (for example a customer and a service agent, or two neighbours). It is heard in 3 consecutive sections.'},
-    {key:'L2',name:'Part 2 · Daily Life Conversation',q:5,segs:[5],words:'300-380',speakers:'Exactly 2 speakers.',desc:'A casual everyday conversation between two people (friends, co-workers or family).'},
-    {key:'L3',name:'Part 3 · Listening for Information',q:6,segs:[6],words:'400-480',speakers:'Exactly 2 speakers.',desc:'A conversation in which one person gives detailed information to another (an advisor, clerk or coordinator explaining a program, service or process).'},
-    {key:'L4',name:'Part 4 · News Item',q:5,segs:[5],words:'260-320',speakers:'Exactly 1 speaker (a news reporter), split into 4-6 lines, one per paragraph.',desc:'A single news reporter presenting a local Canadian news story.'},
-    {key:'L5',name:'Part 5 · Discussion',q:8,segs:[8],words:'550-650',speakers:'Exactly 3 speakers.',desc:'A discussion among three people (co-workers in a meeting, family members, or community members) who weigh options and reach a decision.'},
-    {key:'L6',name:'Part 6 · Viewpoints',q:6,segs:[6],words:'420-500',speakers:'Exactly 1 speaker (a radio host), split into 5-8 lines, one per paragraph.',desc:'A single speaker reporting on a public issue and presenting two contrasting viewpoints with their supporting arguments.'}
+  listening:{name:'Listening',color:'var(--c-l)',time:'about 50 min',parts:[
+    {key:'L1',name:'Part 1 · Problem Solving',q:8,segs:[3,2,3],words:'800-950',speakers:'Exactly 2 speakers.',desc:'A conversation between two people in which one person has a problem and the other helps to solve it (for example a customer and a service agent, or two neighbours). It is heard in 3 consecutive sections.'},
+    {key:'L2',name:'Part 2 · Daily Life Conversation',q:5,segs:[5],words:'420-520',speakers:'Exactly 2 speakers.',desc:'A casual everyday conversation between two people (friends, co-workers or family).'},
+    {key:'L3',name:'Part 3 · Listening for Information',q:6,segs:[6],words:'550-650',speakers:'Exactly 2 speakers.',desc:'A conversation in which one person gives detailed information to another (an advisor, clerk or coordinator explaining a program, service or process).'},
+    {key:'L4',name:'Part 4 · News Item',q:5,segs:[5],words:'340-420',speakers:'Exactly 1 speaker (a news reporter), split into 6-8 lines, one per paragraph.',desc:'A single news reporter presenting a local Canadian news story.'},
+    {key:'L5',name:'Part 5 · Discussion',q:8,segs:[8],words:'800-950',speakers:'Exactly 3 speakers.',desc:'A discussion among three people (co-workers in a meeting, family members, or community members) who weigh options and reach a decision.'},
+    {key:'L6',name:'Part 6 · Viewpoints',q:6,segs:[6],words:'600-720',speakers:'Exactly 1 speaker (a radio host), split into 7-10 lines, one per paragraph.',desc:'A single speaker reporting on a public issue and presenting two contrasting viewpoints with their supporting arguments.'}
   ]},
   reading:{name:'Reading',color:'var(--c-r)',time:'about 55 min',parts:[
     {key:'R1',name:'Part 1 · Correspondence',q:11,mins:11},
@@ -729,7 +729,7 @@ Create CELPIP Listening ${p.name}.
 Format: ${p.desc}
 Topic idea (adapt freely): ${nextTopic()}.${avoidRecent('L:' + p.key)}
 ${segs.length > 1 ? `Return ${segs.length} segments (the conversation continues across them). Questions per segment: ${segs.join(', ')}.` : `Return 1 segment with ${segs[0]} questions.`}
-Script: natural spoken English with contractions, ${p.words} words in total across all segments. ${p.speakers} Each script line is one speaker turn. Give each speaker a first name and a gender ("female" or "male").
+Script: natural spoken English with contractions, ${p.words} words in total across all segments (at least the lower number: real CELPIP recordings are long, several minutes each, and full of details such as times, prices, names, changes of plan and opinions that the questions test). ${p.speakers} Each script line is one speaker turn. Give each speaker a first name and a gender ("female" or "male").
 Questions: mix detail, inference, purpose and speaker-attitude questions, at the real CELPIP difficulty: at least a third need inference (what a speaker implies, feels or will probably do next) rather than a fact stated once. Wrong options should reuse words and details that really appear in the recording but do not answer the question, so choosing by matching words fails. Paraphrase; never repeat the exact wording of the answer from the script. They must not be answerable without listening. ${MC_RULES}
 Reply with only JSON:
 {"title":"short title","context":"One sentence the test taker reads before listening, e.g. You will hear a conversation between a tenant and a property manager.","segments":[{"script":[{"speaker":"Name","gender":"female","text":"..."}],"questions":[{"q":"...","options":["...","...","...","..."],"answer":0,"explanation":"Why, quoting the audio briefly"}]}]}`;

@@ -730,7 +730,7 @@ Format: ${p.desc}
 Topic idea (adapt freely): ${nextTopic()}.${avoidRecent('L:' + p.key)}
 ${segs.length > 1 ? `Return ${segs.length} segments (the conversation continues across them). Questions per segment: ${segs.join(', ')}.` : `Return 1 segment with ${segs[0]} questions.`}
 Script: natural spoken English with contractions, ${p.words} words in total across all segments. ${p.speakers} Each script line is one speaker turn. Give each speaker a first name and a gender ("female" or "male").
-Questions: mix detail, inference, purpose and speaker-attitude questions. They must not be answerable without listening. ${MC_RULES}
+Questions: mix detail, inference, purpose and speaker-attitude questions, at the real CELPIP difficulty: at least a third need inference (what a speaker implies, feels or will probably do next) rather than a fact stated once. Wrong options should reuse words and details that really appear in the recording but do not answer the question, so choosing by matching words fails. Paraphrase; never repeat the exact wording of the answer from the script. They must not be answerable without listening. ${MC_RULES}
 Reply with only JSON:
 {"title":"short title","context":"One sentence the test taker reads before listening, e.g. You will hear a conversation between a tenant and a property manager.","segments":[{"script":[{"speaker":"Name","gender":"female","text":"..."}],"questions":[{"q":"...","options":["...","...","...","..."],"answer":0,"explanation":"Why, quoting the audio briefly"}]}]}`;
 }
@@ -745,6 +745,7 @@ function readingPrompt(p){
 Create CELPIP Reading ${READ_FORMAT[p.key]}
 Topic idea (adapt freely): ${nextTopic()}.${avoidRecent('R:' + p.key)}
 Separate paragraphs inside a passage with \\n\\n. ${MC_RULES} (Part 3 uses 5 options as described.)
+Difficulty: match the real CELPIP Reading test, which most practice material makes too easy. Use moderately complex texts with some less familiar topics. At least a third of the questions must need inference: combining information from two places in the text or from both texts, the writer's attitude or purpose, or the relationship between writer and reader. Paraphrase everything: the correct option must not copy the wording of the text. Wrong options must be tempting: they reuse words and details from the text but do not match its meaning, are true but do not answer the question, or are only partly true.
 Reply with only JSON:
 {"title":"short title","passages":[{"heading":"...","text":"..."}],"diagram":null,"questions":[{"blank":null,"q":"...","options":["...","...","...","..."],"answer":0,"explanation":"short reason pointing to the text"}]}`;
 }
@@ -993,7 +994,25 @@ function buildSpeakingTask(key, s, img){
 }
 
 /* ---------- scoring ---------- */
-const LEVELS = `CELPIP levels: 12-11 advanced: fluent, precise, sophisticated, virtually error-free. 10 highly effective with rare slips. 9 effective: developed ideas with specific details, consistently complex and varied sentences, precise vocabulary, occasional minor errors that never affect understanding. 8 good: generally clear, some errors that do not impede meaning, decent range. 7 adequate: completes the task but with limited range, noticeable errors, simple organisation. 6 developing: frequent errors, basic vocabulary. 5 acquiring. 4 and below: limited. Be a strict, realistic CELPIP rater. Never inflate scores.`;
+/* level guide for raters, following the skills CELPIP's official score-report performance profiles describe for each level */
+const LEVEL_GUIDE = {
+writing: `CELPIP Writing levels (what a writer at each level can do):
+12-11 Advanced: complex, sophisticated texts on any topic; full control of a broad range of grammar; precise, natural, context-specific vocabulary mixed with common words; tone and style adjusted with ease; at most one or two tiny slips.
+10 Highly effective: well-organised, detailed texts on abstract or unfamiliar topics; consistent control of complex grammar with rare errors; precise and varied vocabulary including some formal or specialised words.
+9 Effective: clear, well-organised formal or informal texts with some complexity, including abstract or unfamiliar ideas; good control of a range of complex grammar; developing formal, precise and specialised vocabulary; language suited to the situation and reader; occasional minor errors that never affect meaning.
+8 Good: clear, organised texts on familiar topics with some development; good control of simple grammar and some complex structures; adequate vocabulary with some precision; errors are noticeable but do not affect meaning.
+7 Adequate: completes the task on familiar topics with simple organisation; good control of simple grammar, mostly simple sentences; mostly common vocabulary; noticeable errors, especially in complex sentences.
+6 Developing: basic connected text on familiar topics; limited range; frequent errors in anything beyond simple sentences, sometimes affecting meaning.
+5 Acquiring: short, simple text; basic vocabulary; frequent errors that often affect meaning. 4 and below: very limited.`,
+speaking: `CELPIP Speaking levels (what a speaker at each level can do):
+12-11 Advanced: speaks fluently and precisely on any topic, abstract or concrete, with a broad range of vocabulary and grammar, natural tone, and virtually no errors that matter.
+10 Highly effective: detailed, well-developed answers on unfamiliar or abstract topics; precise vocabulary; consistent control of complex grammar; smooth delivery with rare slips.
+9 Effective: gives detailed concrete and abstract information on a wide range of topics with well-developed ideas; good range of precise vocabulary; good control of complex grammar; flows well with only occasional hesitation.
+8 Good: gives concrete and abstract information on familiar topics in informal and formal situations; communicates confidently in most everyday, educational and workplace settings; adequate range of vocabulary and complex grammar in connected speech; can describe things in detail, recommend solutions and give instructions; errors do not stop the listener understanding.
+7 Adequate: handles familiar everyday topics in connected speech; ideas are relevant but not always developed; mostly simple grammar with some complex attempts; common vocabulary; noticeable errors and some hesitation.
+6 Developing: simple connected speech on familiar topics; limited vocabulary; frequent errors and pauses that sometimes make meaning unclear.
+5 Acquiring: short, simple answers; basic vocabulary; frequent errors. 4 and below: very limited.`};
+const levelGuide = kind => LEVEL_GUIDE[kind === 'writing' ? 'writing' : 'speaking'] + '\nBe a strict, realistic CELPIP rater: compare the response with these descriptions and give the level whose description fits it best. Never inflate scores.';
 function scorePrompt(r, kind, withAudio){
   const target = S.settings.target;
   const dims = kind === 'writing' ? ['Content/Coherence','Vocabulary','Readability','Task Fulfillment'] : ['Content/Coherence','Vocabulary','Listenability','Task Fulfillment'];
@@ -1027,7 +1046,7 @@ Fluency hint: ${words(String(r.response || '').replace(/\b(uh+|um+|ah+|er+|erm|h
   const calib = kind === 'writing' ? '\nFor Writing, be realistic in both directions: do not inflate, and do not mark down a strong response for one or two minor slips.' : '\nFor Speaking, be realistic in both directions: do not inflate, and do not mark down normal features of live speech.';
   const modelLen = kind === 'writing' ? '170-190 words' : `about ${Math.round(r.secs*2.2)} words, spoken style`;
   return `${desc}
-${LEVELS}${calib}
+${levelGuide(kind)}${calib}
 The test taker is aiming for CELPIP level ${target} or higher.
 TASK (${r.name}): ${r.taskText}
 ${withAudio ? `TEXT FROM SPEECH RECOGNITION (${r.wc} words; it may be empty or wrong because the device's speech recognition failed; the attached audio is the real answer)` : `RESPONSE (${r.wc} words)`}:

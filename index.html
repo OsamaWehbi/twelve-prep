@@ -205,6 +205,7 @@ select.plain{font:inherit;padding:6px 10px;border-radius:8px;border:1px solid va
 .statusbox .val{font-family:var(--mono);color:var(--accent);text-align:center;font-variant-numeric:tabular-nums}
 .pbar{height:10px;background:var(--surface);border-radius:2px;overflow:hidden}
 .pbar i{display:block;height:100%;width:0;background:var(--accent);transition:width .3s linear}
+.btn.danger{color:var(--bad,#b3261e);border-color:currentColor}
 .tline{display:flex;justify-content:space-between;margin-top:4px;font-variant-numeric:tabular-nums}
 @media (prefers-reduced-motion: reduce){.pbar i{transition:none}}
 .modalback{position:fixed;inset:0;background:rgba(0,0,0,.45);display:grid;place-items:center;z-index:50;padding:16px}
@@ -1469,7 +1470,7 @@ function targetSelect(){
 function viewHome(){
   const t = S.settings.target;
   const mocks = Object.values(S.mocks).sort((a,b) => b.created - a.created);
-  const open = mocks.filter(m => SEC_ORDER.some(s => !(m.sections && m.sections[s])));
+  const open = mocks.filter(m => !m.deleted && SEC_ORDER.some(s => !(m.sections && m.sections[s])));
   const done = mocks.filter(m => SEC_ORDER.every(s => m.sections && m.sections[s])).slice(0,3);
   app.innerHTML = `<div class="wrap">${topbar()}
   ${capNote()}
@@ -1490,7 +1491,7 @@ function viewHome(){
   ${open.length ? `<section class="card"><h2>Unfinished mock exams</h2>
     ${open.map(m => `<div class="row between" style="border-top:1px solid var(--line);padding-top:12px">
       <div><b>Mock from ${dateStr(m.created)}</b><p class="small muted">${SEC_ORDER.map(s => `${SECTIONS[s].name}: ${m.sections && m.sections[s] ? lv(m.sections[s].level) : 'not done'}`).join(' · ')}</p></div>
-      <div class="row">${SEC_ORDER.filter(s => !(m.sections && m.sections[s])).map(s => `<button class="btn" data-act="resume" data-mock="${esc(m.id)}" data-sec="${s}">Continue ${SECTIONS[s].name}</button>`).join('')}</div>
+      <div class="row">${SEC_ORDER.filter(s => !(m.sections && m.sections[s])).map(s => { const pr = m.progress && m.progress.section === s && m.progress.idx > 0 ? m.progress : null; return `<button class="btn" data-act="resume" data-mock="${esc(m.id)}" data-sec="${s}">Continue ${SECTIONS[s].name}${pr ? ` (part ${pr.idx + 1} of ${pr.parts.length})` : ''}</button>`; }).join('')}<button class="btn ghost" data-act="del-mock" data-mock="${esc(m.id)}" aria-label="Delete the mock from ${esc(dateStr(m.created))}">Delete</button></div>
     </div>`).join('')}</section>` : ''}
   <section class="grid2">
     <div class="card">
@@ -1703,8 +1704,39 @@ function startRun({mode, section, partKey, mockId}){
   }
   S.run = {mode, section, parts, idx:0, results:[], gens:{}, cache:{}, timers:[], timed: mode === 'mock' ? true : S.timed, mockId, done:false, attId:'att-' + Date.now() + '-' + rnd()};
   S.view = 'run';
+  /* a mock section left part-way: carry on after the parts already finished */
+  const saved = mode === 'mock' && mockId && S.mocks[mockId] && S.mocks[mockId].progress;
+  if (saved && saved.section === section && saved.idx > 0 && saved.idx < saved.parts.length) {
+    const byKey = k => SECTIONS[section].parts.find(x => x.key === k);
+    const rebuilt = saved.parts.map(x => byKey(x.key) && {...byKey(x.key), ...(x.unscored ? {unscored:true} : {})});
+    if (rebuilt.every(Boolean)) {
+      Object.assign(S.run, {parts:rebuilt, idx:saved.idx, results:saved.results || [], attId:saved.attId || S.run.attId, resumed:true});
+      /* a writing or speaking response saved before its rating came back is rated now */
+      S.run.results.forEach(r => { if ((section === 'writing' || section === 'speaking') && !r.fb) score(r, section); });
+      if (section !== 'speaking') { ensure(S.run.idx); ensure(S.run.idx + 1); }
+      return resumeIntro();
+    }
+  }
   if (section !== 'speaking') { ensure(0); ensure(1); }
   if (parts.length > 1) sectionIntro(); else loadPart();
+}
+function resumeIntro(){
+  const run = S.run, sec = SECTIONS[run.section];
+  shell(`<div class="card" style="gap:16px">
+    <p class="eyebrow">Mock exam section</p>
+    <h2>Continue ${sec.name}</h2>
+    <p class="muted">Your answers to the first ${run.idx} part${run.idx === 1 ? '' : 's'} are saved. You will start at part ${run.idx + 1} of ${run.parts.length}, with new content.</p>
+    <div class="partlist">${run.parts.map((p, i) => `<div class="partbtn" style="cursor:default"><span>${esc(p.name)}</span><span>${i < run.idx ? '✓ Done' : i === run.idx ? 'Next' : ''}</span></div>`).join('')}</div>
+    <div class="row"><button class="btn primary big" data-act="begin">Continue ${sec.name}</button></div>
+  </div>`);
+}
+const cleanResult = r => JSON.parse(JSON.stringify(r, (k, v) => k === 'scoring' || (typeof Blob !== 'undefined' && v instanceof Blob) ? undefined : v));
+async function saveProgress(run){
+  if (run.mode !== 'mock' || !run.mockId || run.done || S.run !== run) return;
+  const m = S.mocks[run.mockId] || run.mockDoc; if (!m || (m.sections && m.sections[run.section])) return;
+  const nm = {...m, progress:{section:run.section, idx:run.idx, attId:run.attId, ts:Date.now(), parts:run.parts.map(p => ({key:p.key, ...(p.unscored ? {unscored:true} : {})})), results:run.results.map(cleanResult)}};
+  S.mocks[run.mockId] = nm;
+  try { await saveDoc(run.mockId, nm); } catch(e) { console.warn('progress not saved', e); }
 }
 function ensure(i){
   const run = S.run, p = run.parts[i];
@@ -1765,7 +1797,12 @@ function finishPart(r){
   clearTimers(); stopAudio();
   if (run.parts[run.idx] && run.parts[run.idx].unscored) r.unscored = true;
   run.results.push(r);
-  if (run.idx < run.parts.length - 1) { run.idx++; loadPart(); }
+  if (run.idx < run.parts.length - 1) {
+    run.idx++; saveProgress(run);
+    /* save again once a writing or speaking rating arrives, so the rating is kept too */
+    if (r.scoring) r.scoring.then(() => { if (S.run === run && !run.done) saveProgress(run); });
+    loadPart();
+  }
   else endRun();
 }
 function quitRun(){
@@ -1900,7 +1937,7 @@ function renderListening(data, p){
     shell(`<div class="split">
       <div class="card">
         <p class="ihead">Listen to the question. You will hear it only once.</p>
-        ${statusBox('🔊', 'Playing…', '<div class="pbar"><i id="pb"></i></div>')}
+        ${statusBox('🔊', 'Playing…', '<div class="pbar" role="progressbar" aria-label="Question audio progress"><i id="pb" style="transition:none"></i></div><div class="tline small muted"><span id="tcur">0:00</span><span id="ttot">0:00</span></div>')}
         <p id="qtext" class="qtext" ${mock ? 'hidden' : ''}>${esc(q.q)}</p>
       </div>
       <div class="card">
@@ -1918,14 +1955,31 @@ function renderListening(data, p){
       else finish();
     };
     setNext(() => { if (chosen('lq') == null) confirmSkip(SKIP_MSG, advance); else advance(); });
+    /* timeline: estimate from the words, real clock from the first sound */
+    const qEst = Math.max(2, String(q.q).split(/\s+/).filter(Boolean).length / 2.5 + 0.5);
+    let qT0 = null, qTot = qEst, qEnd = false;
+    $('#ttot').textContent = fmt(Math.round(qEst));
+    const qDraw = () => {
+      const pb = $('#pb'), c = $('#tcur'), t = $('#ttot'); if (!pb || qT0 == null) return;
+      const el = (Date.now() - qT0) / 1000;
+      qTot = qEnd ? el : Math.max(qTot, el + 0.5);
+      pb.style.width = Math.min(100, el / qTot * 100).toFixed(1) + '%';
+      c.textContent = fmt(qEnd ? Math.round(el) : Math.floor(el)); t.textContent = fmt(Math.round(qTot));
+    };
+    const qStart = () => {
+      if (qT0 != null) return; qT0 = Date.now();
+      const id = setInterval(() => { if (!$('#pb') || qEnd) return clearInterval(id); qDraw(); }, 200);
+      run.timers.push(() => clearInterval(id));
+    };
     const afterAudio = failed => {
       if (S.run !== run || moved) return;
+      if (qT0 != null) { qEnd = true; qDraw(); }
       const pb = $('#pb'); if (pb) pb.style.width = '100%';
       const l = $('#sbLabel'); if (l) l.textContent = failed ? 'Read the question below' : 'Finished';
       if (failed) { const t = $('#qtext'); if (t) t.hidden = false; }
       if (mock) partTimerSecs(30, advance);
     };
-    playFallback([{speaker:'Narrator', gender:'female', text:q.q}], () => { const pb = $('#pb'); if (pb) pb.style.width = '50%'; })
+    playFallback([{speaker:'Narrator', gender:'female', text:q.q}], qStart)
       .then(() => afterAudio(false), () => afterAudio(true));
   }
   function finish(){
@@ -2329,6 +2383,18 @@ const ACT = {
   },
   resume: b => { const m = S.mocks[b.dataset.mock]; startRun({mode:'mock', section:b.dataset.sec, mockId:b.dataset.mock}); S.run.mockDoc = m; },
   practice: b => startRun({mode:'practice', section:b.dataset.sec, partKey:b.dataset.part}),
+  'del-mock': async b => {
+    if (!b.dataset.armed) {
+      b.dataset.armed = '1'; b.textContent = 'Delete this mock?'; b.classList.add('danger');
+      setTimeout(() => { if (b.isConnected) { delete b.dataset.armed; b.textContent = 'Delete'; b.classList.remove('danger'); } }, 4000);
+      return;
+    }
+    const m = S.mocks[b.dataset.mock]; if (!m) return;
+    /* hidden rather than erased: sections already finished stay in your history */
+    const nm = {kind:'mock', id:m.id, created:m.created, sections:m.sections || {}, deleted:true};
+    S.mocks[m.id] = nm; render();
+    await saveDoc(m.id, nm);
+  },
   begin: () => loadPart(),
   retry: () => { if (S.run.autoRetry) S.run.autoRetry[S.run.idx] = false; loadPart(); },
   theme: () => { S.ui.theme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark'; saveUI(); applyTheme(); render(); },
@@ -2349,7 +2415,9 @@ const ACT = {
   },
   exit: b => {
     if (b.dataset.armed) return quitRun();
-    b.dataset.armed = '1'; b.textContent = 'Exit and lose this section?';
+    const r = S.run;
+    b.dataset.armed = '1';
+    b.textContent = r && r.mode === 'mock' && r.idx > 0 && !r.done ? 'Exit? Finished parts are saved' : r && r.mode === 'mock' ? 'Exit and lose this part?' : 'Exit and lose this section?';
     setTimeout(() => { if (b.isConnected) { delete b.dataset.armed; b.textContent = 'Exit'; } }, 4000);
   },
   'next-section': b => { const id = S.run.mockId; startRun({mode:'mock', section:b.dataset.sec, mockId:id}); S.run.mockDoc = S.mocks[id]; },

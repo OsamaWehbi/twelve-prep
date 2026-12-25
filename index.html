@@ -515,6 +515,7 @@ function msToPacificMidnight(){
   } catch(e) { return 6 * 3600000; }
 }
 function skipFor(e){
+  if (e.code === 'timeout') return 10 * 60000;   /* not answering right now: use the others for ten minutes */
   if (e.code === 'rate_limited') return e.zero ? 7 * 86400000 : e.perDay ? msToPacificMidnight() : Math.max(30, Math.min(120, e.retryAfter || 60)) * 1000;
   if (e.code === 'bad_model') return 86400000;
   return 0;
@@ -533,7 +534,7 @@ function loadModelList(){
     try {
       const ids = []; let page = '';
       for (let i = 0; i < 5; i++) {
-        const res = await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000' + (page ? '&pageToken=' + encodeURIComponent(page) : ''), {headers:{'x-goog-api-key':k}});
+        const res = await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000' + (page ? '&pageToken=' + encodeURIComponent(page) : ''), {headers:{'x-goog-api-key':k}, signal:timeSignal(10000)});
         if (!res.ok) return null;
         const j = await res.json();
         (j.models || []).forEach(m => { const meth = m.supportedGenerationMethods; if (!meth || meth.includes('generateContent')) ids.push(String(m.name || '').replace(/^models\//, '')); });
@@ -570,6 +571,10 @@ function geminiChain(task){
   const live = all.filter(m => !skipped(m));
   return live.length ? live : all.slice(-1);   /* everything is resting: still try the last backup */
 }
+/* no AI request may wait for ever: a model that does not answer in time is given up on */
+const LIMIT = {score:90000, scoreAll:240000, other:180000};
+function timeSignal(ms){ const c = new AbortController(); setTimeout(() => c.abort(), ms); return c.signal; }
+function inTime(p, ms, who){ let t; return Promise.race([p, new Promise((_, no) => { t = setTimeout(() => no({code:'timeout', who}), ms); })]).finally(() => clearTimeout(t)); }
 const canHear = m => !/^gemma/i.test(m);
 /* opts: {task:'gen'|'write'|'speak', audio:{data, mime}, audioPrompt} */
 async function askRaw(prompt, json, opts){
@@ -577,26 +582,30 @@ async function askRaw(prompt, json, opts){
   await readyP;
   const p = provider();
   if (!p) throw {code:'no_provider'};
+  const left = () => opts.deadline ? opts.deadline - Date.now() : Infinity;
   if (p === 'claude-account') {
+    const cap = Math.min(LIMIT.other, left());
     const tier = opts.task === 'write' || opts.task === 'speak' ? 'complex' : 'default';
     if (opts.image) {
       let lim = null; try { lim = C.sample.limits && await C.sample.limits(); } catch(e) {}
       if (!lim || !lim.images) throw {code:'no_image'};
-      return C.sample.json(prompt, {modelTier:tier, cache:false, images:[opts.image.blob]});
+      return inTime(C.sample.json(prompt, {modelTier:tier, cache:false, images:[opts.image.blob]}), cap, 'Claude');
     }
-    return json ? C.sample.json(prompt, {modelTier:tier, cache:false}) : (await C.sample(prompt, {modelTier:tier, cache:false})).text;
+    return json ? inTime(C.sample.json(prompt, {modelTier:tier, cache:false}), cap, 'Claude') : (await inTime(C.sample(prompt, {modelTier:tier, cache:false}), cap, 'Claude')).text;
   }
   if (p === 'gemini') {
     await loadModelList();
     const chain = geminiChain(opts.task);
     let lastErr;
     for (let i = 0; i < chain.length; i++) {
+      if (left() < 3000) throw {code:'timeout', who:'Gemini'};
+      const ms = Math.min(opts.deadline ? LIMIT.score : LIMIT.other, left());
       const m = chain[i], special = i < chain.length - 1;   /* one quick try each; only the last one waits out a per-minute limit */
       const audio = opts.audio && canHear(m) ? opts.audio : opts.image || null;
       const text0 = audio && opts.audioPrompt ? opts.audioPrompt : prompt;
       try {
         /* specialist models get one quick try (no waiting); the main model gets the patient retry */
-        const text = special ? await callGemini(text0, json, m, audio) : await callGeminiPatient(text0, json, m, audio);
+        const text = special ? await callGemini(text0, json, m, audio, ms) : await callGeminiPatient(text0, json, m, audio, ms, left);
         if (!json) return text;
         const v = parseLoose(text);
         if (v !== undefined) { if (v && typeof v === 'object' && !Array.isArray(v)) Object.defineProperty(v, '_model', {value:m, enumerable:false}); return v; }
@@ -606,13 +615,13 @@ async function askRaw(prompt, json, opts){
         lastErr = e;
         if (e.code === 'bad_key') throw e;
         /* over its limit, not on this key's plan, or unknown: leave it alone until it resets and use the next model */
-        const ms = skipFor(e); if (ms) skipModel(m, ms);
+        const rest = skipFor(e); if (rest) skipModel(m, rest);
         console.warn('Gemini model ' + m + ' failed (' + e.code + (e.perDay ? ', daily limit' : e.zero ? ', not on the free plan' : '') + ')' + (special ? ', trying ' + chain[i+1] : ''));
       }
     }
     throw lastErr;
   }
-  const call = () => callAnthropic(prompt, opts.image);
+  const call = () => callAnthropic(prompt, opts.image, Math.max(1000, Math.min(LIMIT.other, left())));
   let text = await call();
   if (!json) return text;
   let v = parseLoose(text);
@@ -671,31 +680,34 @@ async function httpErr(res, who){
 }
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 /* one patient retry: waits out a short per-minute limit or a brief server hiccup */
-async function callGeminiPatient(prompt, json, model, audio){
-  try { return await callGemini(prompt, json, model, audio); }
+async function callGeminiPatient(prompt, json, model, audio, ms, left){
+  const again = () => callGemini(prompt, json, model, audio, Math.max(1000, Math.min(ms, left())));
+  try { return await callGemini(prompt, json, model, audio, ms); }
   catch (e) {
     if (e.code === 'rate_limited' && !e.perDay && !e.zero) {
       const wait = Math.min(45, Math.max(8, e.retryAfter || 15));
+      if (left() < wait * 1000 + 5000) throw e;
       console.warn(`Gemini per-minute limit hit; waiting ${wait}s then retrying ${model}`);
       await sleep(wait * 1000);
-      return callGemini(prompt, json, model, audio);
+      return again();
     }
-    if (e.code === 'upstream_error' || e.code === 'network' || e.code === 'empty_completion') { await sleep(3000); return callGemini(prompt, json, model, audio); }
+    if (e.code === 'upstream_error' || e.code === 'network' || e.code === 'empty_completion') { if (left() < 8000) throw e; await sleep(3000); return again(); }
     throw e;
   }
 }
-async function callGemini(prompt, json, model, audio){
+async function callGemini(prompt, json, model, audio, ms){
+  const signal = timeSignal(ms || LIMIT.other), late = {code:'timeout', who:'Gemini'};
   const jsonMode = json && !/^gemma/i.test(model);
   let res;
   try {
     res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
-      method:'POST',
+      method:'POST', signal,
       headers:{'Content-Type':'application/json', 'x-goog-api-key':S.ai.geminiKey.trim()},
       body:JSON.stringify({contents:[{role:'user', parts: audio ? [{inline_data:{mime_type:audio.mime, data:audio.data}}, {text:prompt}] : [{text:prompt}]}], generationConfig: jsonMode ? {responseMimeType:'application/json'} : {}})
     });
-  } catch(e) { throw {code:'network', who:'Gemini'}; }
+  } catch(e) { throw signal.aborted ? late : {code:'network', who:'Gemini'}; }
   if (!res.ok) throw await httpErr(res, 'Gemini');
-  const d = await res.json();
+  let d; try { d = await res.json(); } catch(e) { throw signal.aborted ? late : {code:'network', who:'Gemini'}; }
   const cand = (d.candidates && d.candidates[0]) || {};
   const parts = (cand.content && cand.content.parts) || [];
   const text = parts.filter(p => !p.thought && p.text).map(p => p.text).join('');
@@ -704,17 +716,18 @@ async function callGemini(prompt, json, model, audio){
   if (!text) throw {code: (d.promptFeedback && d.promptFeedback.blockReason) || /SAFETY|PROHIBITED|BLOCK|RECITATION/.test(fin) ? 'refused' : 'empty_completion', who:'Gemini', detail: fin ? 'finishReason: ' + fin : ''};
   return text;
 }
-async function callAnthropic(prompt, image){
+async function callAnthropic(prompt, image, ms){
+  const signal = timeSignal(ms || LIMIT.other), late = {code:'timeout', who:'Claude'};
   let res;
   try {
     res = await fetch('https://api.anthropic.com/v1/messages', {
-      method:'POST',
+      method:'POST', signal,
       headers:{'content-type':'application/json', 'x-api-key':S.ai.anthropicKey.trim(), 'anthropic-version':'2026-10-21', 'anthropic-dangerous-direct-browser-access':'true'},
       body:JSON.stringify({model:(S.ai.anthropicModel || AI_DEFAULTS.anthropicModel).trim(), max_tokens:16000, messages:[{role:'user', content: image ? [{type:'image', source:{type:'base64', media_type:image.mime, data:image.data}}, {type:'text', text:prompt}] : prompt}]})
     });
-  } catch(e) { throw {code:'network', who:'Claude'}; }
+  } catch(e) { throw signal.aborted ? late : {code:'network', who:'Claude'}; }
   if (!res.ok) throw await httpErr(res, 'Claude');
-  const d = await res.json();
+  let d; try { d = await res.json(); } catch(e) { throw signal.aborted ? late : {code:'network', who:'Claude'}; }
   if (d.stop_reason === 'refusal') throw {code:'refused'};
   if (d.stop_reason === 'max_tokens') throw {code:'truncated', who:'Claude'};
   const text = (d.content || []).filter(b => b.type === 'text').map(b => b.text).join('');
@@ -730,6 +743,7 @@ function errMsg(e){
   if (c === 'bad_key') return `${e.who} rejected the API key. Check it in Settings.`;
   if (c === 'bad_model') return `${e.who} doesn't recognise that model name. Check the model in Settings.`;
   if (c === 'network') return `Could not reach ${e.who}. Check your internet connection and try again.`;
+  if (c === 'timeout') return `${e.who || 'The AI'} took too long to answer, so the app stopped waiting. It may be busy: try again in a few minutes.`;
   if (c === 'refused') return 'The AI declined this request. Try again for different content.';
   if (c === 'api_error') return `${e.who} returned an error: ${e.message || 'unknown error'}`;
   if (c === 'not_granted') return 'This page is not allowed to use Claude. Turn it on from the page’s Permissions menu, then reload.';
@@ -1101,10 +1115,10 @@ function score(r, kind){
   const clip = kind === 'speaking' && provider() === 'gemini' && S.ai.audioScoring !== false ? CLIPS.get(r) : null;
   if (kind === 'speaking' && !String(r.response || '').trim() && !clip) { r.err = {code:'no_speech'}; r.scoring = Promise.resolve(); return r.scoring; }
   const prompt = scorePrompt(r, kind);
-  const opts = {task: kind === 'writing' ? 'write' : 'speak'};
+  const opts = {task: kind === 'writing' ? 'write' : 'speak', deadline:Date.now() + LIMIT.scoreAll};
   if (clip) { opts.audio = clip; opts.audioPrompt = scorePrompt(r, kind, true); }
   const fatal = ['no_provider','no_sample','bad_key','bad_model','not_granted','sampling_disabled','session_expired'];
-  r.scoring = askJSON(prompt, opts).catch(e => fatal.includes(e && e.code) ? Promise.reject(e) : sleep(3000).then(() => askJSON(prompt, opts))).then(fb => {
+  r.scoring = askJSON(prompt, opts).catch(e => fatal.includes(e && e.code) || opts.deadline - Date.now() < 15000 ? Promise.reject(e) : sleep(3000).then(() => askJSON(prompt, opts))).then(fb => {
     if (!fb || !Number.isFinite(+fb.level)) throw {code:'invalid_json'};
     if (fb._model) r.ratedBy = fb._model;
     if (clip && fb.transcript) { r.heard = true; if (!r.response || r.response.length < 3) { r.response = String(fb.transcript); r.wc = words(r.response); } }
@@ -1396,7 +1410,9 @@ function recStop(){
   const st = recState; recState = null;
   if (!st) return Promise.resolve(null);
   return new Promise(res => {
+    let over = false;
     const done = () => {
+      if (over) return; over = true;
       try { st.ac && st.ac.close(); } catch(e) {}
       if (st.stream) st.stream.getTracks().forEach(t => t.stop());
       if (!st.chunks.length) return res(null);
@@ -1409,7 +1425,7 @@ function recStop(){
       fr.onerror = () => res(null);
       fr.readAsDataURL(blob);
     };
-    if (st.rec && st.rec.state !== 'inactive') { st.rec.onstop = done; try { st.rec.stop(); } catch(e) { done(); } }
+    if (st.rec && st.rec.state !== 'inactive') { st.rec.onstop = done; setTimeout(done, 4000); try { st.rec.stop(); } catch(e) { done(); } }
     else done();
   });
 }
@@ -2322,18 +2338,29 @@ function renderSpeaking(task, p){
 }
 
 /* results */
+const isPending = r => !!(r.scoring && !r.fb && !r.err);
+const RATING = new Set();   /* finished sections whose answers are still being rated */
+window.addEventListener('beforeunload', e => { if (RATING.size) { e.preventDefault(); e.returnValue = ''; } });
+/* the results page opens at once; each rating is filled in when it arrives, and nothing waits for the cloud save */
 async function endRun(){
   const run = S.run;
   run.done = true;
-  const pending = run.results.filter(r => r.scoring);
+  const pending = run.results.filter(isPending);
   if (pending.length) {
-    shell(`<div class="card center"><div class="spin" aria-hidden="true"></div><h3>Rating your ${run.section}</h3><p class="muted small">Each response is checked against the four CELPIP criteria. This takes about a minute.</p></div>`);
-    await Promise.all(pending.map(r => r.scoring));
+    RATING.add(run);
+    renderSummary();
+    await Promise.all(pending.map(r => r.scoring.then(() => updateSummary(run, r))));
+    RATING.delete(run);
   }
+  saveRun(run).catch(e => console.warn('result not saved', e));
   if (S.run !== run) return;
-  await saveRun(run);
+  if (pending.length) updateSummary(run); else renderSummary();
+}
+function updateSummary(run, r){
   if (S.run !== run) return;
-  renderSummary();
+  const head = $('#sumhead'); if (head) head.innerHTML = summaryHead(run);
+  const i = r ? run.results.indexOf(r) : -1, card = i >= 0 && $('#res-' + i);
+  if (card) card.innerHTML = fbHTML(r, i);
 }
 function summarize(run){
   const mc = run.results.filter(r => r.type === 'mc' && !r.unscored);
@@ -2349,13 +2376,14 @@ async function saveRun(run){
   const single = run.parts.length === 1;
   const doc = {kind:'attempt', ts:Date.now(), section:run.section, part: single ? run.parts[0].key : 'all', partName: single ? run.parts[0].name : 'Whole section', mode:run.mode, level:sum.level, raw:sum.raw ?? null, total:sum.total ?? null, detail:sum.detail ?? null, mockId:run.mockId || null};
   if (!run.savedTs) run.savedTs = doc.ts; else doc.ts = run.savedTs;
-  await saveDoc(run.attId, doc);
+  const jobs = [saveDoc(run.attId, doc)];
   if (run.mode === 'mock' && run.mockId) {
     const m = S.mocks[run.mockId] || run.mockDoc || {kind:'mock', id:run.mockId, created:Date.now(), sections:{}};
-    const nm = {kind:'mock', id:m.id, created:m.created, sections:{...(m.sections||{}), [run.section]:{level:sum.level, raw:sum.raw ?? null, total:sum.total ?? null}}};
+    const nm = {kind:'mock', id:m.id, created:m.created, ...(m.progress && m.progress.section !== run.section ? {progress:m.progress} : {}), sections:{...(m.sections||{}), [run.section]:{level:sum.level, raw:sum.raw ?? null, total:sum.total ?? null}}};
     S.mocks[run.mockId] = nm;
-    await saveDoc(run.mockId, nm);
+    jobs.push(saveDoc(run.mockId, nm));
   }
+  await Promise.all(jobs);
 }
 function reviewHTML(items){
   return items.map((it,k) => { const ok = it.chosen === it.answer; return `<div class="rv ${ok?'ok':'bad'}">
@@ -2365,6 +2393,7 @@ function reviewHTML(items){
 }
 function fbHTML(r, i){
   const resp = `<details><summary>Your response (${r.wc} words)</summary><p style="white-space:pre-wrap">${esc(r.response || '(empty)')}</p></details>`;
+  if (isPending(r)) return `<div class="card"><div class="row between"><h3>${esc(r.name)}</h3><span class="pill">Rating…</span></div><p class="muted small">This rating will appear here by itself.</p>${resp}</div>`;
   if (!r.fb) return `<div class="card"><div class="row between"><h3>${esc(r.name)}</h3><span class="pill bad">Not rated</span></div><p class="muted">${esc(errMsg(r.err))}</p><div class="row"><button class="btn" data-act="rescore" data-i="${i}">Rate again</button></div>${resp}</div>`;
   const fb = r.fb, list = a => Array.isArray(a) && a.length ? `<ul class="tight">${a.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : '<p class="muted small">None.</p>';
   const corr = Array.isArray(fb.corrections) && fb.corrections.length ? `<div class="tablewrap"><table><tr><th>You said / wrote</th><th>Better</th><th>Why</th></tr>${fb.corrections.map(c => `<tr><td class="del">${esc(c.original)}</td><td class="ins">${esc(c.better)}</td><td class="small">${esc(c.why)}</td></tr>`).join('')}</table></div>` : '<p class="muted small">No corrections needed.</p>';
@@ -2380,15 +2409,17 @@ function fbHTML(r, i){
     ${resp}
   </div>`;
 }
-function renderSummary(){
-  const run = S.run, sec = SECTIONS[run.section], sum = summarize(run);
+function summaryHead(run){
+  const sec = SECTIONS[run.section], sum = summarize(run);
   const nextSec = run.mode === 'mock' ? SEC_ORDER.find(s => s !== run.section && !((S.mocks[run.mockId] || {}).sections || {})[s]) : null;
   const mock = run.mode === 'mock' ? S.mocks[run.mockId] : null;
   const mockDone = mock && SEC_ORDER.every(s => mock.sections && mock.sections[s]);
+  const tasks = run.results.filter(r => r.type !== 'mc'), wait = tasks.filter(isPending).length;
   let body = `<div class="card">
+    ${wait ? `<div class="note small" role="status"><b>Rating your answers: ${tasks.length - wait} of ${tasks.length} done.</b> This usually takes a minute or two, and never more than about 4 minutes. Keep this page open.</div>` : ''}
     <div class="row between"><div><p class="eyebrow">${sec.name} result</p><h2>${run.parts.length === 1 ? esc(run.parts[0].name) : 'Whole section'}</h2>
       ${sum.total ? `<p class="muted">${sum.raw} of ${sum.total} correct${run.parts.length < sec.parts.length ? ' (level scaled from this part only)' : ''}</p>` : ''}</div>
-      <div style="text-align:right"><span class="levelbig">${lv(sum.level)}</span><p class="small muted">estimated CELPIP level</p></div></div>
+      <div style="text-align:right"><span class="levelbig">${lv(sum.level)}</span><p class="small muted">${wait ? (sum.level == null ? 'level coming soon' : 'level so far') : 'estimated CELPIP level'}</p></div></div>
     ${meter(sum.level, S.settings.target)}
     <div class="row">
       ${nextSec ? `<button class="btn primary" data-act="next-section" data-sec="${nextSec}">Next: ${SECTIONS[nextSec].name}</button>` : ''}
@@ -2397,13 +2428,18 @@ function renderSummary(){
       <button class="btn" data-act="nav" data-v="progress">See progress</button>
     </div></div>`;
   if (mockDone) body += `<div class="card"><p class="eyebrow">Mock exam complete</p><div class="grid">${SEC_ORDER.map(s => `<div><p class="small muted">${SECTIONS[s].name}</p><span class="levelbig" style="font-size:40px">${lv(mock.sections[s].level)}</span></div>`).join('')}</div></div>`;
+  return body;
+}
+function renderSummary(){
+  const run = S.run;
+  let body = `<div id="sumhead" style="display:contents">${summaryHead(run)}</div>`;
   run.results.forEach((r, i) => {
     if (r.type === 'mc') {
       body += `<div class="card"><div class="row between"><h3>${esc(r.name)}${r.unscored ? ' <span class="small muted">(unscored)</span>' : ''}</h3><span class="pill ${r.correct/r.total >= .75 ? 'good' : r.correct/r.total >= .55 ? 'warn' : 'bad'}">${r.correct}/${r.total}</span></div>
         ${r.unscored ? '<p class="small muted">This was the extra unscored part. The real test has one too, so you get used to the longer section; it did not count toward your level.</p>' : ''}
         <details><summary>Review answers</summary>${reviewHTML(r.items)}</details>
         ${r.transcript ? `<details><summary>Transcript</summary><div class="transcript small">${r.transcript.map(l => `<p><b>${esc(l.speaker)}:</b> ${esc(l.text)}</p>`).join('')}</div></details>` : ''}</div>`;
-    } else body += fbHTML(r, i);
+    } else body += `<div id="res-${i}">${fbHTML(r, i)}</div>`;
   });
   shell(body);
 }
@@ -2486,8 +2522,8 @@ const ACT = {
     const run = S.run, r = run.results[+b.dataset.i];
     b.disabled = true; b.textContent = 'Rating…';
     await score(r, r.kind);
-    if (S.run !== run) return;
-    await saveRun(run); renderSummary();
+    saveRun(run).catch(e => console.warn('result not saved', e));
+    updateSummary(run, r);
   }
 };
 app.addEventListener('click', e => {

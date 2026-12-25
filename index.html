@@ -317,18 +317,19 @@ const dateStr = ts => new Date(ts).toLocaleDateString(undefined,{month:'short',d
 const app = document.getElementById('app');
 
 const C = {sample:null, db:null, user:null, tts:null, dict:null, uid:null, ready:false};
-const S = {view:'home', attempts:[], mocks:{}, settings:{target:8}, timed:true, run:null, storeNote:'', dictOff:false, ttsOff:false, srOff:false};
+const S = {view:'home', attempts:[], mocks:{}, reviews:{}, settings:{target:8}, timed:true, run:null, storeNote:'', dictOff:false, ttsOff:false, srOff:false};
 
 /* ---------- AI provider settings ---------- */
 const IN_ARTIFACT = !!(window.claude && window.claude.use);
 const AIKEY = 'twelve-prep-ai';
-const SCORE_MODELS = 'gemini-4-hydrogen, gemini-3.8-flash, gemini-3.6-flash, gemini-3-flash, gemini-2.5-flash';
+const SCORE_MODELS = 'gemini-4-hydrogen, gemini-3.8-flash, gemini-helium, gemini-3.6-flash, gemini-3-flash, gemini-3.1-flash-lite';
+const OLD_SCORE_MODELS = 'gemini-4-hydrogen, gemini-3.8-flash, gemini-3.6-flash, gemini-3-flash, gemini-2.5-flash';
 const AI_DEFAULTS = {provider:'auto', geminiKey:'', geminiModel:'gemini-3.5-flash-lite', geminiBackup:'gemma-4-31b-it, gemma-4-26b-it', anthropicKey:'', anthropicModel:'claude-opus-5-5', geminiGen:'gemini-3.5-flash-lite, gemini-3.1-flash-lite', geminiWrite:SCORE_MODELS, geminiSpeak:SCORE_MODELS, audioScoring:true};
 /* older versions picked models that are not on the free plan: move saved settings to the new lists */
 function migrateAI(a){
   const t = x => String(x || '').trim();
-  if (!t(a.geminiWrite) || /carbon/i.test(a.geminiWrite) && !/,/.test(a.geminiWrite)) a.geminiWrite = SCORE_MODELS;
-  if (!t(a.geminiSpeak) || /carbon/i.test(a.geminiSpeak) && !/,/.test(a.geminiSpeak)) a.geminiSpeak = SCORE_MODELS;
+  if (!t(a.geminiWrite) || t(a.geminiWrite) === OLD_SCORE_MODELS || /carbon/i.test(a.geminiWrite) && !/,/.test(a.geminiWrite)) a.geminiWrite = SCORE_MODELS;
+  if (!t(a.geminiSpeak) || t(a.geminiSpeak) === OLD_SCORE_MODELS || /carbon/i.test(a.geminiSpeak) && !/,/.test(a.geminiSpeak)) a.geminiSpeak = SCORE_MODELS;
   if (!t(a.geminiGen)) a.geminiGen = AI_DEFAULTS.geminiGen;
   if (t(a.geminiBackup) === 'gemma-4-31b-it') a.geminiBackup = AI_DEFAULTS.geminiBackup;
   delete a.geminiScoreBackup;
@@ -384,23 +385,144 @@ const readyP = (async () => {
 const LKEY = 'twelve-prep-v1';
 function readLocal(){ try { return JSON.parse(localStorage.getItem(LKEY) || '{}'); } catch(e) { return {}; } }
 function writeLocal(o){ try { localStorage.setItem(LKEY, JSON.stringify(o)); } catch(e) {} }
-function loadLocal(){ ingest(Object.values(readLocal())); }
+async function loadLocal(){ await loadDeviceTests; if (!(C.db && C.uid)) ingest(Object.values(readLocal())); }
 function coll(){ return C.db.collection('data/users/' + C.uid); }
+/* ---------- saved tests: every answer with its correction ----------
+   Each test is one record, kept on this device (IndexedDB) and, when signed in, in the account too.
+   Speaking recordings wait on this device only until they are rated, so a refresh does not lose them. */
+const KEEP_CHOICES = [7, 14, 30, 60, 90, 0], DAY = 86400000;
+const keepDays = () => KEEP_CHOICES.includes(S.ui.keepDays) ? S.ui.keepDays : 30;   /* 0 = keep until deleted by hand */
+const REVIEWS = new Map();   /* what this device holds */
+const GONE = new Set((() => { try { return JSON.parse(localStorage.getItem('tp-deleted') || '[]'); } catch(e) { return []; } })());
+const saveGone = () => { try { localStorage.setItem('tp-deleted', JSON.stringify([...GONE].slice(-300))); } catch(e) {} };
+let IDB_P = null;
+function idb(){
+  return IDB_P = IDB_P || new Promise((ok, no) => {
+    const q = indexedDB.open('twelve-prep', 1);
+    q.onupgradeneeded = () => { q.result.createObjectStore('tests', {keyPath:'id'}); q.result.createObjectStore('clips', {keyPath:'id'}); };
+    q.onsuccess = () => ok(q.result); q.onerror = () => no(q.error);
+  });
+}
+async function idbDo(store, mode, fn){
+  try {
+    const db = await idb();
+    return await new Promise((ok, no) => { const t = db.transaction(store, mode), q = fn(t.objectStore(store)); t.oncomplete = () => ok(q && q.result); t.onerror = t.onabort = () => no(t.error); });
+  } catch(e) { console.warn('device storage', e); return undefined; }
+}
+const loadDeviceTests = (async () => {
+  const all = await idbDo('tests', 'readonly', o => o.getAll());
+  (all || []).forEach(d => { if (!REVIEWS.has(d.id)) REVIEWS.set(d.id, d); });
+  const clips = await idbDo('clips', 'readonly', o => o.getAll());
+  (clips || []).forEach(c => { if (Date.now() - c.ts > 7 * DAY) idbDo('clips', 'readwrite', o => o.delete(c.id)); });
+})();
+const PUSHING = new Map();   /* one cloud write at a time per test */
+async function pushReview(id){
+  if (!C.db || !C.uid) return;
+  if (PUSHING.has(id)) { PUSHING.set(id, true); return; }
+  PUSHING.set(id, false);
+  const d = REVIEWS.get(id), uid = C.uid;
+  try {
+    if (d && !GONE.has(id)) {
+      const {synced, ...rest} = d;
+      await coll().doc(id).set(rest);
+      const now = REVIEWS.get(id);
+      if (now) { now.synced = uid; await idbDo('tests', 'readwrite', o => o.put(now)); }
+    }
+  } catch(e) { console.warn('test kept on this device only for now', e); }
+  const again = PUSHING.get(id); PUSHING.delete(id);
+  if (again) pushReview(id);
+}
+function saveReview(run){
+  const id = 'rev-' + run.attId;
+  if (GONE.has(id) || !run.results.length) return;
+  const old = REVIEWS.get(id);
+  const sum = summarize(run);
+  const d = {kind:'review', id, attId:run.attId, ts:run.savedTs || (old && old.ts) || Date.now(), up:Date.now(), section:run.section, mode:run.mode, mockId:run.mockId || null,
+    timed:!!run.timed, complete:!!run.complete, level:sum.level ?? null, raw:sum.raw ?? null, total:sum.total ?? null,
+    name:run.parts.length === 1 ? run.parts[0].name : 'Whole section', done:run.results.length, count:run.parts.length,
+    body:JSON.stringify({parts:run.parts.map(p => ({key:p.key, ...(p.unscored ? {unscored:true} : {})})), results:run.results.map(cleanResult)})};
+  if (old && old.synced) d.synced = old.synced;
+  REVIEWS.set(id, d); S.reviews[id] = d;
+  idbDo('tests', 'readwrite', o => o.put(d));
+  pushReview(id);
+}
+function dropClips(attId){ idbDo('clips', 'readwrite', o => o.delete(IDBKeyRange.bound(attId + ':', attId + ':\uffff'))); }
+/* removes a record here and in the account; GONE stops it coming back from a slow save or an old copy */
+async function removeDoc(id){
+  GONE.add(id); saveGone();
+  if (id.startsWith('rev-')) { REVIEWS.delete(id); delete S.reviews[id]; dropClips(id.slice(4)); idbDo('tests', 'readwrite', o => o.delete(id)); }
+  S.attempts = S.attempts.filter(a => a.id !== id);
+  const all = readLocal(); if (all[id]) { delete all[id]; writeLocal(all); }
+  if (C.db && C.uid) { try { await coll().doc(id).delete(); } catch(e) { console.warn('delete will be tried again', e); } }
+}
+/* joins the account's copies with this device's; `settled` means the account's full, current list has arrived */
+function mergeReviews(docs, settled){
+  const cloud = new Map(docs.filter(d => d.kind === 'review').map(d => [d.id, d]));
+  if (settled) for (const id of [...GONE]) { if (docs.some(d => d.id === id)) coll().doc(id).delete().catch(() => {}); else { GONE.delete(id); saveGone(); } }
+  const out = {};
+  for (const [id, d] of cloud) if (!GONE.has(id)) out[id] = d;
+  for (const [id, d] of [...REVIEWS]) {
+    if (d.synced && d.synced !== C.uid && (C.uid || !CLOUD.starting && CLOUD.on)) continue;   /* belongs to another account, or signed out */
+    const c = cloud.get(id);
+    if (settled && !c && d.synced === C.uid && !PUSHING.has(id)) { REVIEWS.delete(id); idbDo('tests', 'readwrite', o => o.delete(id)); continue; }   /* deleted on another device */
+    if (!c || (d.up || 0) > (c.up || 0)) { out[id] = d; if (settled) pushReview(id); }
+  }
+  S.reviews = out;
+  if (settled || !C.db) purgeOld();
+}
+const tooOld = (d, days) => days > 0 && Date.now() - d.ts > days * DAY;
+/* old tests lose their answers and corrections; their levels stay in Progress */
+function purgeOld(){ Object.values(S.reviews).filter(d => tooOld(d, keepDays())).forEach(d => removeDoc(d.id)); }
+function runFrom(d){
+  const b = JSON.parse(d.body), parts = b.parts.map(x => { const p = SECTIONS[d.section].parts.find(y => y.key === x.key); return p && {...p, ...(x.unscored ? {unscored:true} : {})}; });
+  if (!parts.every(Boolean)) throw new Error('unknown part');
+  return {mode:d.mode, section:d.section, parts, idx:Math.min(b.results.length, parts.length - 1), results:b.results, gens:{}, cache:{}, timers:[], timed:d.timed !== false, mockId:d.mockId || undefined, done:false, complete:d.complete, attId:d.attId, savedTs:d.complete ? d.ts : undefined};
+}
+async function restoreClips(run){
+  for (const r of run.results) if (r.clip && !r.fb && !CLIPS.has(r)) { const c = await idbDo('clips', 'readonly', o => o.get(r.clip)); if (c && c.clip) CLIPS.set(r, c.clip); }
+}
+/* answers whose rating never arrived (page closed or refreshed) are rated now */
+function rateMissing(run){ run.results.forEach(r => { if (r.type !== 'mc' && !r.fb && !r.err) score(r, r.kind, run); }); }
+async function openTest(id){
+  const d = S.reviews[id]; if (!d) return;
+  let run; try { run = runFrom(d); } catch(e) { console.warn(e); return; }
+  run.done = true; S.run = run; S.view = 'run'; renderSummary();
+  await restoreClips(run); await readyP;
+  if (run.results.some(r => r.type !== 'mc' && !r.fb && !r.err)) { rateMissing(run); awaitRatings(run); }
+}
+async function continueTest(id){
+  const d = S.reviews[id]; if (!d || d.complete) return;
+  let run; try { run = runFrom(d); } catch(e) { console.warn(e); return; }
+  stopAudio(); S.run = run; S.view = 'run';
+  await restoreClips(run); rateMissing(run); if (S.run !== run) return;
+  run.results.forEach(r => watchRating(run, r));
+  if (run.section !== 'speaking') { ensure(run.idx); ensure(run.idx + 1); }
+  resumeIntro();
+}
+/* a refresh on a results page comes back to the same results */
+const OPENKEY = 'tp-open-test';
+let reopenId = (() => { try { return sessionStorage.getItem(OPENKEY); } catch(e) { return null; } })();
+function rememberOpen(id){ reopenId = null; try { id ? sessionStorage.setItem(OPENKEY, id) : sessionStorage.removeItem(OPENKEY); } catch(e) {} }
+function reopenAfterRefresh(){ if (reopenId && !S.run && S.view === 'home' && S.reviews[reopenId]) { const id = reopenId; reopenId = null; openTest(id); } }
 function subscribeStore(){
   const t = setTimeout(() => { S.storeNote = 'Your saved history is taking a while to load.'; if (S.view!=='run') render(); }, 10000);
   if (C.unsub) { try { C.unsub(); } catch(e) {} }
-  C.unsub = coll().onSnapshot(snap => {
+  const uid = C.uid;
+  C.unsub = coll().onSnapshot(async snap => {
+    await loadDeviceTests; if (C.uid !== uid) return;
     if (!snap.metadata.fromCache) { clearTimeout(t); if (S.storeNote) { S.storeNote=''; } }
-    ingest(snap.docs.map(d => ({...d.data(), id:d.id})));
+    ingest(snap.docs.map(d => ({...d.data(), id:d.id})), !snap.metadata.fromCache && !snap.metadata.hasPendingWrites);
   }, err => {
     clearTimeout(t); S.storeNote = 'Saved history could not be loaded, so results are kept in this browser only.';
     C.db = null; loadLocal();
   });
 }
-function ingest(docs){
-  S.attempts = docs.filter(d => d.kind === 'attempt').sort((a,b) => a.ts - b.ts);
+function ingest(docs, settled){
+  S.attempts = docs.filter(d => d.kind === 'attempt' && !GONE.has(d.id)).sort((a,b) => a.ts - b.ts);
   S.mocks = {}; docs.filter(d => d.kind === 'mock').forEach(m => S.mocks[m.id] = m);
   const st = docs.find(d => d.kind === 'settings'); if (st && st.target) S.settings.target = st.target;
+  if (st && KEEP_CHOICES.includes(st.keepDays) && st.keepDays !== S.ui.keepDays) { S.ui.keepDays = st.keepDays; saveUI(); }
+  mergeReviews(docs, !!settled);
   // AI settings saved to the cloud account by another device: use them if they are newer than this device's
   const ai = docs.find(d => d.kind === 'ai');
   if (ai && CLOUD.user && (ai.ts || 0) > (S.ai.ts || 0)) {
@@ -409,8 +531,10 @@ function ingest(docs){
     if (S.view === 'settings') render();
   }
   if (S.view === 'home' || S.view === 'progress') render();
+  reopenAfterRefresh();
 }
 async function saveDoc(id, data){
+  if (GONE.has(id)) return;
   if (C.db && C.uid) {
     try { await coll().doc(id).set(data); return; } catch(e) { console.warn('save failed', e); }
   }
@@ -460,7 +584,7 @@ function fsAdapter(){
   const unwrap = (id, d) => { try { return {...JSON.parse(d.body || '{}'), id}; } catch(e) { return {id, kind:'broken'}; } };
   return {collection: path => ({
     onSnapshot: (cb, err) => F.onSnapshot(F.collection(fs, path), snap => cb({metadata:snap.metadata, docs:snap.docs.map(d => ({id:d.id, data:() => unwrap(d.id, d.data())}))}), err),
-    doc: id => ({set: data => F.setDoc(F.doc(fs, path, id), {kind:String(data.kind || ''), ts:Date.now(), body:JSON.stringify(data)})})
+    doc: id => ({set: data => F.setDoc(F.doc(fs, path, id), {kind:String(data.kind || ''), ts:Date.now(), body:JSON.stringify(data)}), delete: () => F.deleteDoc(F.doc(fs, path, id))})
   })};
 }
 async function cloudUser(u){
@@ -1110,7 +1234,7 @@ Reply with only JSON:
 {${withAudio ? '"transcript":"word-for-word transcript of the audio, including fillers",' : ''}"level":<integer 0-12 overall>,"dimensions":[${dims.map(d=>`{"name":"${d}","level":<0-12>,"comment":"1-2 sentences"}`).join(',')}],"summary":"2 sentences","strengths":["..."],"improvements":["specific and actionable, up to 4"],"corrections":[{"original":"exact words from the response","better":"corrected or more natural version","why":"short reason"}],"upgrades":["3 natural phrases or sentence patterns that would sound like level ${Math.min(12,target+1)}, using common words that Canadians really use, never rare or bookish vocabulary"],"model_answer":"a level 10-11 ${kind==='writing'?'response':'spoken response'} to the same task, ${modelLen}"}
 Give up to 8 corrections, most important first. Corrections are ONLY for real mistakes a CELPIP rater would count against the test taker: grammar, spelling, punctuation, a wrong or unnatural word, or a wrong tone for the reader. Never "correct" something that is already correct just because you would phrase it differently: put optional improvements in "upgrades" instead, or leave them out. Never correct or question names, companies, places, products, numbers or facts that come from the TASK above, even if they seem unusual or unrealistic to you; the test taker is right to use them exactly as given. If there are no real mistakes, return an empty "corrections" list. In corrections, upgrades and model_answer, higher level means clearer, more precise and more natural everyday English, not rarer words: never suggest rare, literary or overly formal vocabulary.${withAudio ? ' Add up to 3 pronunciation tips to "improvements" if any words were unclear, naming the word and how to say it.' : ''}`;
 }
-function score(r, kind){
+function score(r, kind, run){
   r.err = null;
   const clip = kind === 'speaking' && provider() === 'gemini' && S.ai.audioScoring !== false ? CLIPS.get(r) : null;
   if (kind === 'speaking' && !String(r.response || '').trim() && !clip) { r.err = {code:'no_speech'}; r.scoring = Promise.resolve(); return r.scoring; }
@@ -1125,7 +1249,8 @@ function score(r, kind){
     delete fb.transcript;
     fb.level = clamp(Math.round(+fb.level), 0, 12);
     fb.dimensions = Array.isArray(fb.dimensions) ? fb.dimensions : [];
-    r.fb = fb; return fb;
+    r.fb = fb; if (r.clip) { const key = r.clip; delete r.clip; idbDo('clips', 'readwrite', o => o.delete(key)); }
+    return fb;
   }).catch(e => { r.err = e; });
   return r.scoring;
 }
@@ -1376,7 +1501,7 @@ function setupDictation(){
   });
 }
 
-/* voice recording for audio scoring (website / download version with Gemini). Clips stay in memory only, never saved. */
+/* voice recording for audio scoring (website / download version with Gemini). Clips wait on this device only until they are rated (at most 7 days). */
 const CLIPS = new WeakMap();
 let recState = null;
 function wantRecording(){ return !IN_ARTIFACT && S.ai.audioScoring !== false && provider() === 'gemini' && !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia) && typeof MediaRecorder !== 'undefined'; }
@@ -1546,6 +1671,8 @@ function viewHome(){
       <div><b>Mock from ${dateStr(m.created)}</b><p class="small muted">${SEC_ORDER.map(s => `${SECTIONS[s].name}: ${m.sections && m.sections[s] ? lv(m.sections[s].level) : 'not done'}`).join(' · ')}</p></div>
       <div class="row">${SEC_ORDER.filter(s => !(m.sections && m.sections[s])).map(s => { const pr = m.progress && m.progress.section === s && m.progress.idx > 0 ? m.progress : null; return `<button class="btn" data-act="resume" data-mock="${esc(m.id)}" data-sec="${s}">Continue ${SECTIONS[s].name}${pr ? ` (part ${pr.idx + 1} of ${pr.parts.length})` : ''}</button>`; }).join('')}<button class="btn ghost" data-act="del-mock" data-mock="${esc(m.id)}" aria-label="Delete the mock from ${esc(dateStr(m.created))}">Delete</button></div>
     </div>`).join('')}</section>` : ''}
+  ${(() => { const rows = testRows().filter(x => x.d).slice(0, 3); return rows.length ? `<section class="card"><div class="row between"><h2>Your latest tests</h2><button class="btn ghost" data-act="nav" data-v="progress">See all</button></div>
+    ${rows.map(({a, d}) => `<div class="row between" style="border-top:1px solid var(--line);padding-top:12px"><div><b>${SECTIONS[d.section].name}: ${esc(d.name)}</b><p class="small muted">${dateStr(d.ts)} · ${d.complete ? 'level ' + lv(a ? a.level : d.level) : `${d.done} of ${d.count} parts done`}</p></div>${testButtons(a ? a.id : d.attId, d)}</div>`).join('')}</section>` : ''; })()}
   <section class="grid2">
     <div class="card">
       <p class="eyebrow">Speaking on another device</p>
@@ -1580,10 +1707,30 @@ function viewPractice(){
   </div>`; }).join('')}
   </div></div>`;
 }
+const daysLeft = d => { const k = keepDays(); if (!k) return ''; const n = Math.max(0, Math.ceil((d.ts + k * DAY - Date.now()) / DAY)); return n <= 1 ? 'deleted within a day' : `kept ${n} more days`; };
+/* every test, newest first: a saved test, a plain level from before tests were saved, or both */
+function testRows(){
+  const rows = S.attempts.map(a => ({a, d:S.reviews['rev-' + a.id], ts:a.ts}));
+  const have = new Set(S.attempts.map(a => 'rev-' + a.id));
+  Object.values(S.reviews).forEach(d => { if (!have.has(d.id)) rows.push({d, ts:d.ts}); });
+  return rows.sort((x, y) => y.ts - x.ts);
+}
+function testButtons(id, d){
+  const canGo = d && !d.complete && d.mode !== 'mock';
+  return `<div class="row">${canGo ? `<button class="btn small primary" data-act="continue-test" data-id="${esc(d.id)}">Continue</button>` : ''}${d ? `<button class="btn small" data-act="open-test" data-id="${esc(d.id)}">Open</button>` : ''}<button class="btn ghost small" data-act="del-test" data-id="${esc(id)}">Delete</button></div>`;
+}
+function testsCard(){
+  const all = testRows(), rows = S.allTests ? all : all.slice(0, 15), k = keepDays();
+  return `<div class="card"><div class="row between"><h3>Your tests</h3><label class="row small"><span class="muted">Delete saved answers after</span><select id="keepSel" class="plain">${KEEP_CHOICES.map(n => `<option value="${n}" ${n === k ? 'selected' : ''}>${n ? n + ' days' : 'Never'}</option>`).join('')}</select></label></div>
+  <p class="small muted">Open a test to see your answers and corrections again. ${k ? `After ${k} days they are deleted automatically, but your levels stay in the charts.` : 'They stay until you delete them.'}</p>
+  <div id="keepAsk"></div>
+  ${rows.length ? `<div class="tablewrap"><table><tr><th>Date</th><th>What</th><th>Score</th><th>Level</th><th></th></tr>
+    ${rows.map(({a, d}) => { const x = a || d, id = a ? a.id : d.attId; return `<tr><td>${dateStr(x.ts)}${d ? `<br><span class="small muted">${daysLeft(d)}</span>` : ''}</td><td><span class="chip" style="--dot:${SECTIONS[x.section].color}">${SECTIONS[x.section].name}</span> ${esc(a ? a.partName : d.name)}${x.mode === 'mock' ? ' <span class="pill">mock</span>' : ''}${d && !d.complete ? ` <span class="pill warn">${d.done} of ${d.count} parts</span>` : ''}</td><td>${x.total ? `${x.raw}/${x.total}` : esc((a && a.detail) || '')}</td><td><b>${lv(x.level)}</b></td><td>${testButtons(id, d)}</td></tr>`; }).join('')}</table></div>
+    ${all.length > rows.length ? `<div class="row"><button class="btn" data-act="all-tests">Show all ${all.length}</button></div>` : ''}` : '<p class="muted">Your tests will be listed here.</p>'}</div>`;
+}
 function viewProgress(){
   const t = S.settings.target;
   const mocks = Object.values(S.mocks).sort((a,b) => b.created - a.created);
-  const recent = S.attempts.slice(-15).reverse();
   const tiles = SEC_ORDER.map(s => {
     const a = S.attempts.filter(x => x.section === s && x.level != null);
     const last = a.length ? a[a.length-1].level : null;
@@ -1606,8 +1753,7 @@ function viewProgress(){
     <div class="legend">${SEC_ORDER.map(s => `<span style="--c:${SECTIONS[s].color}"><i></i>${SECTIONS[s].name}</span>`).join('')}<span style="--c:var(--amber)"><i></i>Target</span></div></div>
   <div class="card"><h3>Mock exams</h3>${mocks.length ? `<div class="tablewrap"><table><tr><th>Date</th>${SEC_ORDER.map(s => `<th>${SECTIONS[s].name}</th>`).join('')}</tr>
     ${mocks.map(m => `<tr><td>${dateStr(m.created)}</td>${SEC_ORDER.map(s => `<td>${m.sections && m.sections[s] ? lv(m.sections[s].level) : '<span class="muted">–</span>'}</td>`).join('')}</tr>`).join('')}</table></div>` : '<p class="muted">No mock exams yet. Start one from Home.</p>'}</div>
-  <div class="card"><h3>Recent attempts</h3>${recent.length ? `<div class="tablewrap"><table><tr><th>Date</th><th>What</th><th>Score</th><th>Level</th></tr>
-    ${recent.map(a => `<tr><td>${dateStr(a.ts)}</td><td><span class="chip" style="--dot:${SECTIONS[a.section].color}">${SECTIONS[a.section].name}</span> ${esc(a.partName)}${a.mode==='mock'?' <span class="pill">mock</span>':''}</td><td>${a.total ? `${a.raw}/${a.total}` : esc(a.detail || '')}</td><td><b>${lv(a.level)}</b></td></tr>`).join('')}</table></div>` : '<p class="muted">Your attempts will be listed here.</p>'}</div>
+  ${testsCard()}
   </div>`;
 }
 function viewSettings(){
@@ -1642,7 +1788,7 @@ function viewSettings(){
         <label class="small" for="gSpeak">Scoring Speaking</label><input id="gSpeak" class="field" value="${esc(a.geminiSpeak || '')}" ${dis}>
         <button type="button" class="btn ghost small" id="gReset" ${dis}>Use the recommended free models</button>
       </details>
-      <label class="opt"><input type="checkbox" id="gAudio" ${a.audioScoring !== false ? 'checked' : ''} ${dis}><span><b>Score Speaking from my recorded voice</b><br><span class="small muted">Gemini listens to your recording, so it can rate pronunciation and pacing and fix words the speech recognition missed. The recording is sent to Google only for scoring and is not saved by this app.</span></span></label>
+      <label class="opt"><input type="checkbox" id="gAudio" ${a.audioScoring !== false ? 'checked' : ''} ${dis}><span><b>Score Speaking from my recorded voice</b><br><span class="small muted">Gemini listens to your recording, so it can rate pronunciation and pacing and fix words the speech recognition missed. The recording is sent to Google only for scoring. It stays on this device until it is rated, then it is deleted.</span></span></label>
       <label class="opt"><input type="checkbox" id="gDraw" ${a.drawPics === true ? 'checked' : ''} ${dis}><span><b>Draw a new picture for Speaking Tasks 3 and 4 (paid)</b><br><span class="small muted">Off: the app uses its own set of ${PICS.filter(x => x.id.startsWith('scene')).length} cartoon pictures, free. On: Gemini draws a new one in the same style each time. Google has no free picture models, so this needs a key with billing turned on and costs about 3 to 7 US cents per picture. If drawing fails, the app's own set is used.</span></span></label>
       <label class="opt"><input type="checkbox" id="gTTS" ${a.geminiTTS !== false ? 'checked' : ''} ${dis}><span><b>Use Google's natural voices for Listening</b><br><span class="small muted">Women and men get matching voices. Uses your Gemini key (one request per conversation; free keys allow about 40 a day across Google's four voice models). When they are used up, the app switches to the voices built into your device.</span></span></label>
     </div>
@@ -1766,7 +1912,7 @@ function startRun({mode, section, partKey, mockId}){
     if (rebuilt.every(Boolean)) {
       Object.assign(S.run, {parts:rebuilt, idx:saved.idx, results:saved.results || [], attId:saved.attId || S.run.attId, resumed:true});
       /* a writing or speaking response saved before its rating came back is rated now */
-      S.run.results.forEach(r => { if ((section === 'writing' || section === 'speaking') && !r.fb) score(r, section); });
+      { const run = S.run; restoreClips(run).then(() => { run.results.forEach(r => { if ((section === 'writing' || section === 'speaking') && !r.fb) { score(r, section, run); watchRating(run, r); } }); }); }
       if (section !== 'speaking') { ensure(S.run.idx); ensure(S.run.idx + 1); }
       return resumeIntro();
     }
@@ -1777,7 +1923,7 @@ function startRun({mode, section, partKey, mockId}){
 function resumeIntro(){
   const run = S.run, sec = SECTIONS[run.section];
   shell(`<div class="card" style="gap:16px">
-    <p class="eyebrow">Mock exam section</p>
+    <p class="eyebrow">${run.mode === 'mock' ? 'Mock exam section' : 'Practice section'}</p>
     <h2>Continue ${sec.name}</h2>
     <p class="muted">Your answers to the first ${run.idx} part${run.idx === 1 ? '' : 's'} are saved. You will start at part ${run.idx + 1} of ${run.parts.length}, with new content.</p>
     <div class="partlist">${run.parts.map((p, i) => `<div class="partbtn" style="cursor:default"><span>${esc(p.name)}</span><span>${i < run.idx ? '✓ Done' : i === run.idx ? 'Next' : ''}</span></div>`).join('')}</div>
@@ -1851,6 +1997,7 @@ function finishPart(r){
   clearTimers(); stopAudio();
   if (run.parts[run.idx] && run.parts[run.idx].unscored) r.unscored = true;
   run.results.push(r);
+  if (run.idx < run.parts.length - 1) { saveReview(run); watchRating(run, r); }
   if (run.idx < run.parts.length - 1) {
     run.idx++; saveProgress(run);
     /* save again once a writing or speaking rating arrives, so the rating is kept too */
@@ -1859,6 +2006,8 @@ function finishPart(r){
   }
   else endRun();
 }
+/* keep the saved copy up to date when a rating arrives, even if the test was left meanwhile */
+function watchRating(run, r){ if (r.scoring) r.scoring.then(() => { if (!run.done) saveReview(run); }); }
 function quitRun(){
   stopAudio(); clearTimers();
   try { if (C.dict && C.dict.active()) C.dict.stop(); } catch(e) {}
@@ -2092,7 +2241,7 @@ function renderReading(data, p){
     if (sent || S.run !== run) return; sent = true;
     save(); $$('.modalback').forEach(m => m.remove());
     const items = qs.map((q,i) => ({...q, q: q.blank != null ? `Blank ${q.blank}` : q.q, chosen:answers[i]}));
-    finishPart({type:'mc', key:p.key, name:p.name, title:data.title, items, correct:items.filter(it => it.chosen === it.answer).length, total:items.length});
+    finishPart({type:'mc', key:p.key, name:p.name, title:data.title, items, correct:items.filter(it => it.chosen === it.answer).length, total:items.length, reading:JSON.stringify({passages:data.passages, diagram:data.diagram || null})});
   };
   const next = () => { save(); $$('.modalback').forEach(m => m.remove()); if (pg < pages.length - 1) { pg++; show(); } else submit(); };
   setNext(() => $$('select[data-qi]').some(s => s.value === '') ? confirmSkip(SKIP_MSG, next) : next());
@@ -2330,7 +2479,7 @@ function renderSpeaking(task, p){
     let taskText = task.taskText;
     if (p.key === 'S5') { const mine = choice === 'B' ? task.B : task.A, other = choice === 'B' ? task.A : task.B; taskText += ` The test taker chose "${mine.name}" (${(mine.details||[]).join('; ')}) over "${other.name}" (${(other.details||[]).join('; ')}).`; }
     const r = {type:'task', kind:'speaking', key:p.key, name:p.name, taskText, response:text, wc:words(text), secs:p.speak};
-    if (clip) CLIPS.set(r, clip);
+    if (clip) { CLIPS.set(r, clip); r.clip = run.attId + ':' + run.idx; idbDo('clips', 'readwrite', o => o.put({id:r.clip, ts:Date.now(), clip})); }
     if (!text && !clip) { r.err = {code:'no_speech'}; finishPart(r); return; }
     score(r, 'speaking'); finishPart(r);
   }
@@ -2339,22 +2488,24 @@ function renderSpeaking(task, p){
 
 /* results */
 const isPending = r => !!(r.scoring && !r.fb && !r.err);
-const RATING = new Set();   /* finished sections whose answers are still being rated */
-window.addEventListener('beforeunload', e => { if (RATING.size) { e.preventDefault(); e.returnValue = ''; } });
+const RATING = new Set();   /* tests whose answers are being rated now */
 /* the results page opens at once; each rating is filled in when it arrives, and nothing waits for the cloud save */
 async function endRun(){
   const run = S.run;
-  run.done = true;
+  run.done = true; run.complete = true; run.savedTs = run.savedTs || Date.now();
+  saveReview(run);   /* first of all: from here on a refresh loses nothing */
+  renderSummary();
+  await awaitRatings(run);
+}
+async function awaitRatings(run){
   const pending = run.results.filter(isPending);
   if (pending.length) {
-    RATING.add(run);
-    renderSummary();
-    await Promise.all(pending.map(r => r.scoring.then(() => updateSummary(run, r))));
+    RATING.add(run); updateSummary(run); pending.forEach(r => updateSummary(run, r));
+    await Promise.all(pending.map(r => r.scoring.then(() => { saveReview(run); updateSummary(run, r); })));
     RATING.delete(run);
   }
-  saveRun(run).catch(e => console.warn('result not saved', e));
-  if (S.run !== run) return;
-  if (pending.length) updateSummary(run); else renderSummary();
+  if (run.complete) saveRun(run).catch(e => console.warn('result not saved', e));
+  updateSummary(run);
 }
 function updateSummary(run, r){
   if (S.run !== run) return;
@@ -2372,6 +2523,7 @@ function summarize(run){
   return {level: lv2.length ? Math.round(lv2.reduce((a,b) => a+b, 0) / lv2.length) : null, detail: lv2.length ? lv2.map(lv).join(' · ') : 'not rated'};
 }
 async function saveRun(run){
+  if (GONE.has(run.attId)) return;
   const sum = summarize(run);
   const single = run.parts.length === 1;
   const doc = {kind:'attempt', ts:Date.now(), section:run.section, part: single ? run.parts[0].key : 'all', partName: single ? run.parts[0].name : 'Whole section', mode:run.mode, level:sum.level, raw:sum.raw ?? null, total:sum.total ?? null, detail:sum.detail ?? null, mockId:run.mockId || null};
@@ -2392,7 +2544,7 @@ function reviewHTML(items){
     ${it.explanation ? `<p class="small muted">${esc(it.explanation)}</p>` : ''}</div>`; }).join('');
 }
 function fbHTML(r, i){
-  const resp = `<details><summary>Your response (${r.wc} words)</summary><p style="white-space:pre-wrap">${esc(r.response || '(empty)')}</p></details>`;
+  const resp = `${r.taskText ? `<details><summary>The task</summary><p style="white-space:pre-wrap">${esc(r.taskText)}</p></details>` : ''}<details><summary>Your response (${r.wc} words)</summary><p style="white-space:pre-wrap">${esc(r.response || '(empty)')}</p></details>`;
   if (isPending(r)) return `<div class="card"><div class="row between"><h3>${esc(r.name)}</h3><span class="pill">Rating…</span></div><p class="muted small">This rating will appear here by itself.</p>${resp}</div>`;
   if (!r.fb) return `<div class="card"><div class="row between"><h3>${esc(r.name)}</h3><span class="pill bad">Not rated</span></div><p class="muted">${esc(errMsg(r.err))}</p><div class="row"><button class="btn" data-act="rescore" data-i="${i}">Rate again</button></div>${resp}</div>`;
   const fb = r.fb, list = a => Array.isArray(a) && a.length ? `<ul class="tight">${a.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : '<p class="muted small">None.</p>';
@@ -2409,35 +2561,49 @@ function fbHTML(r, i){
     ${resp}
   </div>`;
 }
+function readingText(r){
+  if (!r.reading) return '';
+  try {
+    const d = JSON.parse(r.reading), g = d.diagram, right = {}; r.items.forEach(it => { if (it.blank != null) right[it.blank] = it.options[it.answer]; });
+    const para = t => esc(t).split(/\n+/).filter(x => x.trim()).map(x => `<p>${x.replace(/\[\[(\d+)\]\]/g, (_, n) => `<b>(${n}) ${esc(right[n] ?? '______')}</b>`)}</p>`).join('');
+    const table = g && Array.isArray(g.columns) ? `<p><b>${esc(g.title || 'Diagram')}</b></p><div class="tablewrap"><table><tr>${g.columns.map(c => `<th>${esc(c)}</th>`).join('')}</tr>${(g.rows || []).map(x => `<tr>${(Array.isArray(x) ? x : Object.values(x)).map(c => `<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</table></div>` : '';
+    return `<details><summary>Reading text (correct words in the blanks)</summary><div class="transcript small">${table}${d.passages.map(p => (p.heading ? `<p><b>${esc(p.heading)}</b></p>` : '') + para(p.text || '')).join('')}</div></details>`;
+  } catch(e) { return ''; }
+}
 function summaryHead(run){
   const sec = SECTIONS[run.section], sum = summarize(run);
-  const nextSec = run.mode === 'mock' ? SEC_ORDER.find(s => s !== run.section && !((S.mocks[run.mockId] || {}).sections || {})[s]) : null;
+  const nextSec = run.mode === 'mock' && run.complete && S.mocks[run.mockId] && !S.mocks[run.mockId].deleted ? SEC_ORDER.find(s => s !== run.section && !((S.mocks[run.mockId] || {}).sections || {})[s]) : null;
   const mock = run.mode === 'mock' ? S.mocks[run.mockId] : null;
   const mockDone = mock && SEC_ORDER.every(s => mock.sections && mock.sections[s]);
   const tasks = run.results.filter(r => r.type !== 'mc'), wait = tasks.filter(isPending).length;
   let body = `<div class="card">
-    ${wait ? `<div class="note small" role="status"><b>Rating your answers: ${tasks.length - wait} of ${tasks.length} done.</b> This usually takes a minute or two, and never more than about 4 minutes. Keep this page open.</div>` : ''}
+    ${wait ? `<div class="note small" role="status"><b>Rating your answers: ${tasks.length - wait} of ${tasks.length} done.</b> This usually takes a minute or two, and never more than about 4 minutes. Your answers are saved, so you can leave this page and open the test again from Progress.</div>` : ''}
     <div class="row between"><div><p class="eyebrow">${sec.name} result</p><h2>${run.parts.length === 1 ? esc(run.parts[0].name) : 'Whole section'}</h2>
+      ${run.complete ? '' : `<p class="muted">Not finished: ${run.results.length} of ${run.parts.length} parts done.</p>`}
       ${sum.total ? `<p class="muted">${sum.raw} of ${sum.total} correct${run.parts.length < sec.parts.length ? ' (level scaled from this part only)' : ''}</p>` : ''}</div>
       <div style="text-align:right"><span class="levelbig">${lv(sum.level)}</span><p class="small muted">${wait ? (sum.level == null ? 'level coming soon' : 'level so far') : 'estimated CELPIP level'}</p></div></div>
     ${meter(sum.level, S.settings.target)}
     <div class="row">
       ${nextSec ? `<button class="btn primary" data-act="next-section" data-sec="${nextSec}">Next: ${SECTIONS[nextSec].name}</button>` : ''}
       ${nextSec === 'speaking' ? '<button class="btn" data-act="nav" data-v="home">Do Speaking later or on my phone</button>' : ''}
-      ${run.mode !== 'mock' ? `<button class="btn primary" data-act="again">Practise again with new content</button>` : ''}
+      ${!run.complete && run.mode !== 'mock' ? `<button class="btn primary" data-act="continue-test" data-id="rev-${esc(run.attId)}">Continue this practice</button>` : ''}
+      ${run.mode !== 'mock' ? `<button class="btn ${run.complete ? 'primary' : ''}" data-act="again">Practise again with new content</button>` : ''}
       <button class="btn" data-act="nav" data-v="progress">See progress</button>
-    </div></div>`;
+    </div>
+    <p class="small muted">Saved with its corrections${keepDays() ? ' for ' + keepDays() + ' days' : ''}. Open or delete it any time in Progress.</p></div>`;
   if (mockDone) body += `<div class="card"><p class="eyebrow">Mock exam complete</p><div class="grid">${SEC_ORDER.map(s => `<div><p class="small muted">${SECTIONS[s].name}</p><span class="levelbig" style="font-size:40px">${lv(mock.sections[s].level)}</span></div>`).join('')}</div></div>`;
   return body;
 }
 function renderSummary(){
   const run = S.run;
+  rememberOpen('rev-' + run.attId);
   let body = `<div id="sumhead" style="display:contents">${summaryHead(run)}</div>`;
   run.results.forEach((r, i) => {
     if (r.type === 'mc') {
       body += `<div class="card"><div class="row between"><h3>${esc(r.name)}${r.unscored ? ' <span class="small muted">(unscored)</span>' : ''}</h3><span class="pill ${r.correct/r.total >= .75 ? 'good' : r.correct/r.total >= .55 ? 'warn' : 'bad'}">${r.correct}/${r.total}</span></div>
         ${r.unscored ? '<p class="small muted">This was the extra unscored part. The real test has one too, so you get used to the longer section; it did not count toward your level.</p>' : ''}
         <details><summary>Review answers</summary>${reviewHTML(r.items)}</details>
+        ${readingText(r)}
         ${r.transcript ? `<details><summary>Transcript</summary><div class="transcript small">${r.transcript.map(l => `<p><b>${esc(l.speaker)}:</b> ${esc(l.text)}</p>`).join('')}</div></details>` : ''}</div>`;
     } else body += `<div id="res-${i}">${fbHTML(r, i)}</div>`;
   });
@@ -2445,8 +2611,9 @@ function renderSummary(){
 }
 
 /* ---------- actions ---------- */
+function setKeep(n){ S.ui.keepDays = n; saveUI(); saveDoc('settings', {kind:'settings', target:S.settings.target, keepDays:n}); purgeOld(); render(); }
 const ACT = {
-  nav: b => { if (S.run && !S.run.done) return; S.run = null; S.view = b.dataset.v; render(); window.scrollTo(0,0); },
+  nav: b => { if (S.run && !S.run.done) return; rememberOpen(null); S.run = null; S.view = b.dataset.v; render(); window.scrollTo(0,0); },
   mock: async () => {
     const id = 'mock-' + Date.now();
     const doc = {kind:'mock', id, created:Date.now(), sections:{}};
@@ -2457,6 +2624,19 @@ const ACT = {
   },
   resume: b => { const m = S.mocks[b.dataset.mock]; startRun({mode:'mock', section:b.dataset.sec, mockId:b.dataset.mock}); S.run.mockDoc = m; },
   practice: b => startRun({mode:'practice', section:b.dataset.sec, partKey:b.dataset.part}),
+  'open-test': b => openTest(b.dataset.id),
+  'continue-test': b => continueTest(b.dataset.id),
+  'all-tests': () => { S.allTests = true; render(); },
+  'del-test': b => {
+    if (!b.dataset.armed) {
+      b.dataset.armed = '1'; b.textContent = 'Delete this test?'; b.classList.add('danger');
+      setTimeout(() => { if (b.isConnected) { delete b.dataset.armed; b.textContent = 'Delete'; b.classList.remove('danger'); } }, 4000);
+      return;
+    }
+    const id = b.dataset.id; removeDoc('rev-' + id); removeDoc(id); render();
+  },
+  'keep-yes': b => setKeep(+b.dataset.n),
+  'keep-no': () => render(),
   'del-mock': async b => {
     if (!b.dataset.armed) {
       b.dataset.armed = '1'; b.textContent = 'Delete this mock?'; b.classList.add('danger');
@@ -2491,7 +2671,7 @@ const ACT = {
     if (b.dataset.armed) return quitRun();
     const r = S.run;
     b.dataset.armed = '1';
-    b.textContent = r && r.mode === 'mock' && r.idx > 0 && !r.done ? 'Exit? Finished parts are saved' : r && r.mode === 'mock' ? 'Exit and lose this part?' : 'Exit and lose this section?';
+    b.textContent = r && r.results.length && !r.done ? 'Exit? Finished parts are saved' : r && r.mode === 'mock' ? 'Exit and lose this part?' : 'Exit and lose this section?';
     setTimeout(() => { if (b.isConnected) { delete b.dataset.armed; b.textContent = 'Exit'; } }, 4000);
   },
   'next-section': b => { const id = S.run.mockId; startRun({mode:'mock', section:b.dataset.sec, mockId:id}); S.run.mockDoc = S.mocks[id]; },
@@ -2505,7 +2685,7 @@ const ACT = {
   },
   export: () => {
     const ta = $('#backup');
-    ta.value = JSON.stringify({app:'twelve-prep', v:1, docs:[...S.attempts, ...Object.values(S.mocks)]});
+    ta.value = JSON.stringify({app:'twelve-prep', v:1, docs:[...S.attempts, ...Object.values(S.mocks), ...Object.values(S.reviews).map(({synced, ...d}) => d)]});
     ta.select();
     const m = $('#bkMsg');
     try { navigator.clipboard.writeText(ta.value).then(() => { m.textContent = 'Copied. Paste it into the app on your other device.'; }, () => { m.textContent = 'Selected. Copy it, then paste it on your other device.'; }); }
@@ -2516,13 +2696,13 @@ const ACT = {
     let data; try { data = JSON.parse($('#backup').value); } catch (e) { m.textContent = 'That isn’t valid progress data. Copy it again from the other device.'; return; }
     const docs = (data && Array.isArray(data.docs) ? data.docs : []).filter(d => d && d.id && (d.kind === 'attempt' || d.kind === 'mock'));
     for (const d of docs) await saveDoc(String(d.id), d);
+    for (const d of (data && Array.isArray(data.docs) ? data.docs : [])) if (d && d.kind === 'review' && /^rev-/.test(d.id) && typeof d.body === 'string' && SECTIONS[d.section] && !GONE.has(d.id)) { REVIEWS.set(d.id, d); S.reviews[d.id] = d; idbDo('tests', 'readwrite', o => o.put(d)); pushReview(d.id); docs.push(d); }
     m.textContent = `Imported ${docs.length} item${docs.length === 1 ? '' : 's'}.`;
   },
   rescore: async b => {
     const run = S.run, r = run.results[+b.dataset.i];
     b.disabled = true; b.textContent = 'Rating…';
-    await score(r, r.kind);
-    saveRun(run).catch(e => console.warn('result not saved', e));
+    score(r, r.kind, run); await awaitRatings(run);
     updateSummary(run, r);
   }
 };
@@ -2542,9 +2722,14 @@ app.addEventListener('change', e => {
   }
   if (e.target.name === 'theme') { S.ui.theme = e.target.value; saveUI(); applyTheme(); render(); }
   if (e.target.name === 'prov') { readAIInputs(); S.ai.provider = e.target.value; saveAI(); render(); }
+  if (e.target.id === 'keepSel') {
+    const n = +e.target.value, old = Object.values(S.reviews).filter(d => tooOld(d, n)).length;
+    if (old) $('#keepAsk').innerHTML = `<div class="note small row"><span>This deletes the answers and corrections of ${old} older test${old === 1 ? '' : 's'} now.</span><button class="btn small danger" data-act="keep-yes" data-n="${n}">Delete and change</button><button class="btn small" data-act="keep-no">Cancel</button></div>`;
+    else setKeep(n);
+  }
   if (e.target.id === 'targetSel') {
     S.settings.target = +e.target.value;
-    saveDoc('settings', {kind:'settings', target:S.settings.target});
+    saveDoc('settings', {kind:'settings', target:S.settings.target, keepDays:keepDays()});
     render();
   }
 });

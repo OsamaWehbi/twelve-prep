@@ -696,7 +696,9 @@ function geminiChain(task){
   return live.length ? live : all.slice(-1);   /* everything is resting: still try the last backup */
 }
 /* no AI request may wait for ever: a model that does not answer in time is given up on */
-const LIMIT = {score:90000, scoreAll:240000, other:180000};
+const LIMIT = {score:60000, scoreAll:120000, other:180000, askNextScore:20000, askNextOther:45000};
+/* Google's newest models think for a long time unless told otherwise; rating does not need that */
+const THINK = {speak:'low', write:'medium'}, NO_THINK = new Set();
 function timeSignal(ms){ const c = new AbortController(); setTimeout(() => c.abort(), ms); return c.signal; }
 function inTime(p, ms, who){ let t; return Promise.race([p, new Promise((_, no) => { t = setTimeout(() => no({code:'timeout', who}), ms); })]).finally(() => clearTimeout(t)); }
 const canHear = m => !/^gemma/i.test(m);
@@ -719,31 +721,50 @@ async function askRaw(prompt, json, opts){
   }
   if (p === 'gemini') {
     await loadModelList();
-    const chain = geminiChain(opts.task);
-    let lastErr;
-    for (let i = 0; i < chain.length; i++) {
-      if (left() < 3000) throw {code:'timeout', who:'Gemini'};
-      const ms = Math.min(opts.deadline ? LIMIT.score : LIMIT.other, left());
-      const m = chain[i], special = i < chain.length - 1;   /* one quick try each; only the last one waits out a per-minute limit */
-      const audio = opts.audio && canHear(m) ? opts.audio : opts.image || null;
-      const text0 = audio && opts.audioPrompt ? opts.audioPrompt : prompt;
-      try {
-        /* specialist models get one quick try (no waiting); the main model gets the patient retry */
-        const text = special ? await callGemini(text0, json, m, audio, ms) : await callGeminiPatient(text0, json, m, audio, ms, left);
-        if (!json) return text;
-        const v = parseLoose(text);
-        if (v !== undefined) { if (v && typeof v === 'object' && !Array.isArray(v)) Object.defineProperty(v, '_model', {value:m, enumerable:false}); return v; }
-        console.warn('Unreadable reply from ' + m + ':', text.slice(0, 500));
-        lastErr = {code:'invalid_json', who:'Gemini', detail:text.slice(0, 160)};
-      } catch (e) {
-        lastErr = e;
-        if (e.code === 'bad_key') throw e;
-        /* over its limit, not on this key's plan, or unknown: leave it alone until it resets and use the next model */
-        const rest = skipFor(e); if (rest) skipModel(m, rest);
-        console.warn('Gemini model ' + m + ' failed (' + e.code + (e.perDay ? ', daily limit' : e.zero ? ', not on the free plan' : '') + ')' + (special ? ', trying ' + chain[i+1] : ''));
-      }
-    }
-    throw lastErr;
+    let chain = geminiChain(opts.task);
+    if (opts.needAudio) { chain = chain.filter(canHear); if (!chain.length) throw {code:'rate_limited', who:'Gemini'}; }   /* nothing but a recording: only a model that can listen may rate it */
+    /* best model first; when it fails, or has not answered after a while, the next one is asked too and the first good answer wins */
+    return new Promise((ok, no) => {
+      const live = new Map(), step = opts.deadline ? LIMIT.askNextScore : LIMIT.askNextOther;
+      let next = 0, timer = null, over = false, lastErr = null;
+      const end = (fn, v) => { if (over) return; over = true; clearTimeout(timer); live.forEach(x => x.ctl.abort()); fn(v); };
+      const more = () => {
+        clearTimeout(timer); if (over) return;
+        if (left() < 3000) { if (!live.size) end(no, lastErr || {code:'timeout', who:'Gemini'}); return; }
+        if (next >= chain.length) { if (!live.size) end(no, lastErr || {code:'timeout', who:'Gemini'}); return; }
+        if (live.size && opts.audio && !canHear(chain[next])) return;   /* a model that cannot listen is only used when the others have failed */
+        start(chain[next++]);
+        if (live.size < 3) timer = setTimeout(more, step);
+      };
+      const start = async m => {
+        const special = m !== chain[chain.length - 1], me = {ctl:new AbortController(), t0:Date.now()};
+        live.set(m, me);
+        const ms = Math.min(opts.deadline ? LIMIT.score : LIMIT.other, left());
+        const audio = opts.audio && canHear(m) ? opts.audio : opts.image || null;
+        const text0 = audio && opts.audioPrompt ? opts.audioPrompt : prompt;
+        const x = {ctl:me.ctl, think:THINK[opts.task]};
+        try {
+          /* only the last model waits out a per-minute limit */
+          const text = special ? await callGemini(text0, json, m, audio, ms, x) : await callGeminiPatient(text0, json, m, audio, ms, left, x);
+          if (over) return;
+          const v = json ? parseLoose(text) : text;
+          if (v === undefined) { console.warn('Unreadable reply from ' + m + ':', text.slice(0, 500)); throw {code:'invalid_json', who:'Gemini', detail:text.slice(0, 160)}; }
+          if (v && typeof v === 'object' && !Array.isArray(v)) Object.defineProperty(v, '_model', {value:m, enumerable:false});
+          live.delete(m);
+          live.forEach((o, k) => { if (o.t0 < me.t0) { skipModel(k, 5 * 60000); console.warn('Gemini model ' + k + ' was too slow; resting it for five minutes'); } });
+          end(ok, v);
+        } catch (e) {
+          if (over) return;
+          live.delete(m); lastErr = e;
+          if (e.code === 'bad_key') return end(no, e);
+          /* over its limit, not on this key's plan, or unknown: leave it alone until it resets and use the next model */
+          const rest = skipFor(e); if (rest) skipModel(m, rest);
+          console.warn('Gemini model ' + m + ' failed (' + (e.code || e) + (e.perDay ? ', daily limit' : e.zero ? ', not on the free plan' : '') + ')');
+          more();
+        }
+      };
+      more();
+    });
   }
   const call = () => callAnthropic(prompt, opts.image, Math.max(1000, Math.min(LIMIT.other, left())));
   let text = await call();
@@ -804,9 +825,9 @@ async function httpErr(res, who){
 }
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 /* one patient retry: waits out a short per-minute limit or a brief server hiccup */
-async function callGeminiPatient(prompt, json, model, audio, ms, left){
-  const again = () => callGemini(prompt, json, model, audio, Math.max(1000, Math.min(ms, left())));
-  try { return await callGemini(prompt, json, model, audio, ms); }
+async function callGeminiPatient(prompt, json, model, audio, ms, left, x){
+  const again = () => callGemini(prompt, json, model, audio, Math.max(1000, Math.min(ms, left())), x);
+  try { return await callGemini(prompt, json, model, audio, ms, x); }
   catch (e) {
     if (e.code === 'rate_limited' && !e.perDay && !e.zero) {
       const wait = Math.min(45, Math.max(8, e.retryAfter || 15));
@@ -819,18 +840,28 @@ async function callGeminiPatient(prompt, json, model, audio, ms, left){
     throw e;
   }
 }
-async function callGemini(prompt, json, model, audio, ms){
-  const signal = timeSignal(ms || LIMIT.other), late = {code:'timeout', who:'Gemini'};
+async function callGemini(prompt, json, model, audio, ms, x){
+  x = x || {};
+  const ctl = x.ctl || new AbortController(), signal = ctl.signal, stop = setTimeout(() => ctl.abort(), ms || LIMIT.other);
+  try { return await callGeminiOnce(prompt, json, model, audio, signal, x.think && /^gemini/i.test(model) && !/^gemini-2/i.test(model) && !NO_THINK.has(model) ? x.think : ''); }
+  finally { clearTimeout(stop); }
+}
+async function callGeminiOnce(prompt, json, model, audio, signal, think){
+  const late = {code:'timeout', who:'Gemini'};
   const jsonMode = json && !/^gemma/i.test(model);
   let res;
   try {
     res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
       method:'POST', signal,
       headers:{'Content-Type':'application/json', 'x-goog-api-key':S.ai.geminiKey.trim()},
-      body:JSON.stringify({contents:[{role:'user', parts: audio ? [{inline_data:{mime_type:audio.mime, data:audio.data}}, {text:prompt}] : [{text:prompt}]}], generationConfig: jsonMode ? {responseMimeType:'application/json'} : {}})
+      body:JSON.stringify({contents:[{role:'user', parts: audio ? [{inline_data:{mime_type:audio.mime, data:audio.data}}, {text:prompt}] : [{text:prompt}]}], generationConfig:{...(jsonMode ? {responseMimeType:'application/json'} : {}), ...(think ? {thinkingConfig:{thinkingLevel:think}} : {})}})
     });
   } catch(e) { throw signal.aborted ? late : {code:'network', who:'Gemini'}; }
-  if (!res.ok) throw await httpErr(res, 'Gemini');
+  if (!res.ok) {
+    const e = await httpErr(res, 'Gemini');
+    if (think && e.code === 'api_error' && /think/i.test(e.message || '')) { NO_THINK.add(model); return callGeminiOnce(prompt, json, model, audio, signal, ''); }   /* this model has no such setting */
+    throw e;
+  }
   let d; try { d = await res.json(); } catch(e) { throw signal.aborted ? late : {code:'network', who:'Gemini'}; }
   const cand = (d.candidates && d.candidates[0]) || {};
   const parts = (cand.content && cand.content.parts) || [];
@@ -1240,11 +1271,13 @@ function score(r, kind, run){
   if (kind === 'speaking' && !String(r.response || '').trim() && !clip) { r.err = {code:'no_speech'}; r.scoring = Promise.resolve(); return r.scoring; }
   const prompt = scorePrompt(r, kind);
   const opts = {task: kind === 'writing' ? 'write' : 'speak', deadline:Date.now() + LIMIT.scoreAll};
+  const t0 = Date.now();
+  if (clip && !String(r.response || '').trim()) opts.needAudio = true;
   if (clip) { opts.audio = clip; opts.audioPrompt = scorePrompt(r, kind, true); }
   const fatal = ['no_provider','no_sample','bad_key','bad_model','not_granted','sampling_disabled','session_expired'];
   r.scoring = askJSON(prompt, opts).catch(e => fatal.includes(e && e.code) || opts.deadline - Date.now() < 15000 ? Promise.reject(e) : sleep(3000).then(() => askJSON(prompt, opts))).then(fb => {
     if (!fb || !Number.isFinite(+fb.level)) throw {code:'invalid_json'};
-    if (fb._model) r.ratedBy = fb._model;
+    if (fb._model) r.ratedBy = fb._model; r.rateSecs = Math.max(1, Math.round((Date.now() - t0) / 1000));
     if (clip && fb.transcript) { r.heard = true; if (!r.response || r.response.length < 3) { r.response = String(fb.transcript); r.wc = words(r.response); } }
     delete fb.transcript;
     fb.level = clamp(Math.round(+fb.level), 0, 12);
@@ -2552,7 +2585,7 @@ function fbHTML(r, i){
   return `<div class="card">
     <div class="row between"><div><p class="eyebrow">${esc(r.name)}</p><p>${esc(fb.summary || '')}</p></div><div style="text-align:right"><span class="levelbig">${lv(fb.level)}</span><p class="small muted">estimated level</p></div></div>
     ${meter(fb.level, S.settings.target)}
-    ${r.ratedBy || r.heard ? `<p class="small muted">Rated by ${esc(r.ratedBy || 'the AI')}${r.heard ? ' · it listened to your recording' : ''}</p>` : ''}
+    ${r.ratedBy || r.heard ? `<p class="small muted">Rated by ${esc(r.ratedBy || 'the AI')}${r.rateSecs ? ` in ${+r.rateSecs} seconds` : ''}${r.heard ? ' · it listened to your recording' : ''}</p>` : ''}
     <div class="dims">${fb.dimensions.map(d => `<div><div class="dimhead"><span>${esc(d.name)}</span><span>${lv(d.level)}</span></div><div class="bar"><i style="width:${clamp(+d.level||0,0,12)/12*100}%"></i></div><p class="small muted">${esc(d.comment)}</p></div>`).join('')}</div>
     <div class="grid2"><div><h3>What worked</h3>${list(fb.strengths)}</div><div><h3>To reach CLB ${S.settings.target}+</h3>${list(fb.improvements)}</div></div>
     <h3>Corrections</h3>${corr}
@@ -2577,7 +2610,7 @@ function summaryHead(run){
   const mockDone = mock && SEC_ORDER.every(s => mock.sections && mock.sections[s]);
   const tasks = run.results.filter(r => r.type !== 'mc'), wait = tasks.filter(isPending).length;
   let body = `<div class="card">
-    ${wait ? `<div class="note small" role="status"><b>Rating your answers: ${tasks.length - wait} of ${tasks.length} done.</b> This usually takes a minute or two, and never more than about 4 minutes. Your answers are saved, so you can leave this page and open the test again from Progress.</div>` : ''}
+    ${wait ? `<div class="note small" role="status"><b>Rating your answers: ${tasks.length - wait} of ${tasks.length} done.</b> This usually takes under a minute, and never more than about 2 minutes. Your answers are saved, so you can leave this page and open the test again from Progress.</div>` : ''}
     <div class="row between"><div><p class="eyebrow">${sec.name} result</p><h2>${run.parts.length === 1 ? esc(run.parts[0].name) : 'Whole section'}</h2>
       ${run.complete ? '' : `<p class="muted">Not finished: ${run.results.length} of ${run.parts.length} parts done.</p>`}
       ${sum.total ? `<p class="muted">${sum.raw} of ${sum.total} correct${run.parts.length < sec.parts.length ? ' (level scaled from this part only)' : ''}</p>` : ''}</div>

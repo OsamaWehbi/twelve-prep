@@ -1338,8 +1338,21 @@ function splitSegments(lines){
   });
   return segs;
 }
-function ttsBody(lines, seg, map){
+/* Google's 3.8 and later voice models read the text word for word, so the speaking style goes in its own field;
+   older ones take the style as an instruction in front of the text */
+const verbatimTTS = m => /^gemini-(3\.[89]|[4-9])/.test(m);
+const plainText = t => String(t).replace(/\[[^\]]*\]|<[^>]*>/g, '').replace(/[<>|\[\]]/g, ' ').replace(/ +([.,!?])/g, '$1');   /* no stage notes such as [laughs], and none of the marks the voice models treat as commands */
+function ttsBody(lines, seg, map, model){
   const part = seg.idx.map(i => lines[i]);
+  if (verbatimTTS(model)) {
+    const style = 'natural, relaxed everyday conversation at a normal pace';
+    if (seg.sp.length === 1)
+      return {contents:[{role:'user', parts:[{text:part.map(l => plainText(l.text)).join('\n'), speech_metadata:{style:part[0].style || style}}]}],
+        generationConfig:{responseModalities:['AUDIO'], speechConfig:{voiceConfig:{prebuiltVoiceConfig:{voiceName:map[seg.sp[0]]}}}}};
+    const id = s => 'Speaker' + (seg.sp.indexOf(s) + 1);
+    return {contents:[{role:'user', parts:part.map(l => ({text:plainText(l.text), speech_metadata:{speaker:id(l.speaker), style}}))}],
+      generationConfig:{responseModalities:['AUDIO'], speechConfig:{multiSpeakerVoiceConfig:{speakerVoiceConfigs:seg.sp.map(s => ({speaker:id(s), voiceConfig:{prebuiltVoiceConfig:{voiceName:map[s]}}}))}}}};
+  }
   if (seg.sp.length === 1)
     return {contents:[{role:'user', parts:[{text:'Say in a natural, clear, conversational voice, at a normal pace:\n' + part.map(l => l.text).join('\n')}]}],
       generationConfig:{responseModalities:['AUDIO'], speechConfig:{voiceConfig:{prebuiltVoiceConfig:{voiceName:map[seg.sp[0]]}}}}};
@@ -1350,47 +1363,118 @@ function ttsBody(lines, seg, map){
   return {contents:[{role:'user', parts:[{text:`TTS the following conversation between ${A} and ${B}, in relaxed, natural everyday English at a normal pace:\n` + part.map(l => alias[l.speaker] + ': ' + l.text).join('\n')}]}],
     generationConfig:{responseModalities:['AUDIO'], speechConfig:{multiSpeakerVoiceConfig:{speakerVoiceConfigs: seg.sp.map(s => ({speaker:alias[s], voiceConfig:{prebuiltVoiceConfig:{voiceName:map[s]}}}))}}}};
 }
-function geminiSegment(lines, seg, map){
-  const key = seg.idx.map(i => map[lines[i].speaker] + '|' + lines[i].speaker + '|' + lines[i].text).join('\n');
-  if (G_CACHE.has(key)) return G_CACHE.get(key);
-  const job = (async () => {
-    await loadModelList();
-    const body = JSON.stringify(ttsBody(lines, seg, map));
-    let last = {code:'tts_exhausted'};
-    for (const model of ttsModels()) {
-      if (skipped(model)) continue;
-      let res;
-      try {
-        res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
-          method:'POST', headers:{'Content-Type':'application/json', 'x-goog-api-key':S.ai.geminiKey.trim()}, body});
-      } catch(e) { throw {code:'network'}; }
-      if (!res.ok) {
-        const e = await httpErr(res, 'Gemini');
-        if (e.code === 'bad_key') { S.gTTSOff = true; throw e; }
-        const ms = skipFor(e); if (ms) skipModel(model, ms);
-        console.warn('Voice model ' + model + ' unavailable (' + e.code + (e.perDay ? ', daily limit' : '') + ')');
-        last = e; continue;
-      }
-      const j = await res.json();
-      const p = ((((j.candidates || [])[0] || {}).content || {}).parts || []).find(x => x.inlineData || x.inline_data);
-      const inl = p && (p.inlineData || p.inline_data);
-      if (!inl || !inl.data) { last = {code:'empty'}; continue; }
-      const bytes = b64bytes(inl.data), mime = String(inl.mimeType || inl.mime_type || '');
-      const isWav = bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46;
-      const rate = parseInt((mime.match(/rate=(\d+)/) || [])[1] || '24000', 10);
-      return URL.createObjectURL(isWav ? new Blob([bytes], {type:'audio/wav'}) : pcmToWav(bytes, rate));
+/* asks the voice models in turn; makeBody(model) gives each one the format it expects; returns {bytes, rate, isWav} */
+async function ttsRequest(makeBody){
+  await loadModelList();
+  let last = {code:'tts_exhausted'};
+  for (const model of ttsModels()) {
+    if (skipped(model)) continue;
+    let res, j; const signal = timeSignal(150000);
+    try {
+      res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+        method:'POST', signal, headers:{'Content-Type':'application/json', 'x-goog-api-key':S.ai.geminiKey.trim()}, body:JSON.stringify(makeBody(model))});
+      if (res.ok) j = await res.json();
+    } catch(e) { if (signal.aborted) { last = {code:'timeout', who:'Gemini'}; skipModel(model, skipFor(last)); continue; } throw {code:'network'}; }
+    if (!res.ok) {
+      const e = await httpErr(res, 'Gemini');
+      if (e.code === 'bad_key') { S.gTTSOff = true; throw e; }
+      const ms = skipFor(e); if (ms) skipModel(model, ms);
+      console.warn('Voice model ' + model + ' unavailable (' + e.code + (e.perDay ? ', daily limit' : '') + ')', e.message || '');
+      last = e; continue;
     }
-    throw last;
-  })();
+    const p = ((((j.candidates || [])[0] || {}).content || {}).parts || []).find(x => x.inlineData || x.inline_data);
+    const inl = p && (p.inlineData || p.inline_data);
+    if (!inl || !inl.data) { last = {code:'empty'}; continue; }
+    const bytes = b64bytes(inl.data), mime = String(inl.mimeType || inl.mime_type || '');
+    const isWav = bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46;
+    return {bytes, isWav, rate:parseInt((mime.match(/rate=(\d+)/) || [])[1] || '24000', 10)};
+  }
+  throw last;
+}
+function cached(key, make){
+  if (G_CACHE.has(key)) return G_CACHE.get(key);
+  const job = make();
   G_CACHE.set(key, job);
   job.catch(() => setTimeout(() => { if (G_CACHE.get(key) === job) G_CACHE.delete(key); }, 60000));   /* don't ask again right away */
   return job;
 }
+function geminiSegment(lines, seg, map){
+  const key = seg.idx.map(i => map[lines[i].speaker] + '|' + lines[i].speaker + '|' + lines[i].text).join('\n');
+  return cached(key, async () => {
+    const x = await ttsRequest(model => ttsBody(lines, seg, map, model));
+    return URL.createObjectURL(x.isWav ? new Blob([x.bytes], {type:'audio/wav'}) : pcmToWav(x.bytes, x.rate));
+  });
+}
+/* ---- the questions of a part: read by one natural voice in ONE request (the free daily limit is small), then cut at the long pauses ---- */
+const Q_VOICE = 'Vindemiatrix', Q_STYLE = 'clear, friendly test narrator at a normal pace';
+function questionBody(texts, model){
+  const cfg = {responseModalities:['AUDIO'], speechConfig:{voiceConfig:{prebuiltVoiceConfig:{voiceName:Q_VOICE}}}};
+  const part = verbatimTTS(model)
+    ? {text:texts.map(plainText).join(' <long pause> <long pause>\n'), speech_metadata:{style:Q_STYLE}}
+    : {text:'Read these questions aloud in a clear, natural voice, at a normal pace. Stay silent for three seconds after each question:\n\n' + texts.join('\n\n')};
+  return {contents:[{role:'user', parts:[part]}], generationConfig:cfg};
+}
+/* cuts 16-bit mono sound into n pieces at its n-1 longest silences; null when the pieces do not match the texts */
+function cutAtPauses(x, texts){
+  let off = 0, len = x.bytes.length, rate = x.rate;
+  const dv = new DataView(x.bytes.buffer, x.bytes.byteOffset, x.bytes.byteLength);
+  if (x.isWav) {
+    let o = 12, ok = false;
+    while (o + 8 <= dv.byteLength) {
+      const id = String.fromCharCode(x.bytes[o], x.bytes[o+1], x.bytes[o+2], x.bytes[o+3]), n = dv.getUint32(o + 4, true);
+      if (id === 'fmt ') { if (dv.getUint16(o + 10, true) !== 1 || dv.getUint16(o + 22, true) !== 16) return null; rate = dv.getUint32(o + 12, true); }
+      if (id === 'data') { off = o + 8; len = Math.min(n, dv.byteLength - off); ok = true; break; }
+      o += 8 + n + (n % 2);
+    }
+    if (!ok) return null;
+  }
+  const n = texts.length, step = Math.floor(rate / 50), frames = Math.floor(len / 2 / step), loud = new Float32Array(frames);   /* 20 ms frames */
+  let top = 0;
+  for (let i = 0; i < frames; i++) { let e = 0; for (let k = 0; k < step; k += 2) { const v = dv.getInt16(off + (i * step + k) * 2, true); e += v * v; } loud[i] = Math.sqrt(e / (step / 2)); top = Math.max(top, loud[i]); }
+  const quiet = top * 0.03, gaps = [];
+  let first = 0, end = frames; while (first < frames && loud[first] <= quiet) first++; while (end > first && loud[end-1] <= quiet) end--;
+  for (let i = first, st = -1; i < end; i++) { if (loud[i] <= quiet) { if (st < 0) st = i; } else if (st >= 0) { if (i - st >= 10) gaps.push({a:st, b:i, n:i - st}); st = -1; } }
+  gaps.sort((p, q) => q.n - p.n);
+  if (gaps.length < n - 1) return null;
+  if (n > 1 && gaps[n-1] && gaps[n-2].n < gaps[n-1].n * 1.2) return null;   /* not clear which silences separate the questions */
+  const cuts = gaps.slice(0, n - 1).sort((p, q) => p.a - q.a), out = [];
+  let from = first; for (const c of cuts) { out.push([from, c.a]); from = c.b; } out.push([from, end]);
+  const secs = out.reduce((t, p) => t + p[1] - p[0], 0), chars = texts.reduce((t, q) => t + q.length + 8, 0);
+  if (out.some((p, i) => { const k = ((p[1] - p[0]) / secs) / ((texts[i].length + 8) / chars); return k < 0.5 || k > 2; })) return null;
+  return out.map(([p, q]) => { const s0 = Math.max(0, p - 5) * step * 2, s1 = Math.min(frames, q + 10) * step * 2; return URL.createObjectURL(pcmToWav(x.bytes.slice(off + s0, off + s1), rate)); });
+}
+/* resolves to one sound per question; null when the recording could not be cut safely */
+function questionSet(texts){ return cached('Q|' + texts.join('\n'), async () => cutAtPauses(await ttsRequest(m => questionBody(texts, m)), texts)); }
+function questionOne(text){ return cached('q|' + text, async () => { const x = await ttsRequest(m => questionBody([text], m)); return URL.createObjectURL(x.isWav ? new Blob([x.bytes], {type:'audio/wav'}) : pcmToWav(x.bytes, x.rate)); }); }
+async function playQuestion(texts, k, onStart){
+  const line = [{speaker:'Narrator', gender:'female', text:texts[k]}];
+  if (useGeminiVoices() || G_CACHE.has('Q|' + texts.join('\n'))) {
+    const me = G_PLAY = {stopped:false, audio:null, stopAt:null};
+    try {
+      const url = await inTime(questionSet(texts).then(set => set ? set[k] : questionOne(texts[k])), 12000, 'Gemini');
+      if (me.stopped) return 'stopped';
+      await playUrl(me, url, a => { if (a.currentTime > 0) onStart(); });
+      return me.stopped ? 'stopped' : undefined;
+    } catch(e) { if (me.stopped) return 'stopped'; console.warn('Natural voice not ready for this question, using the device voice', e); }
+  }
+  return playFallback(line, onStart);
+}
+/* one shared player: phones that only allow sound after a tap keep allowing it for later recordings */
+let G_EL = null;
+function playUrl(me, url, tick){
+  return new Promise((res, rej) => {
+    const a = me.audio = G_EL = G_EL || new Audio();
+    const mine = () => !me.stopped && G_PLAY === me;
+    a.ontimeupdate = a.onplaying = () => { if (mine()) tick(a); };
+    a.onended = () => res(); a.onerror = () => { if (mine()) rej({code:'play'}); }; me.stopAt = res;
+    a.src = url; a.play().catch(e => { if (mine()) rej(e); });
+  });
+}
 /* start making the audio while the instructions are on screen, one request at a time */
 function prefetchVoices(lines){
-  if (!useGeminiVoices() || !lines || !lines.length) return;
+  if (!useGeminiVoices() || !lines || !lines.length) return Promise.resolve();
   const map = castVoices(lines, G_FEMALE, G_MALE);
-  splitSegments(lines).reduce((p, sg) => p.then(() => geminiSegment(lines, sg, map).catch(() => {})), Promise.resolve());
+  return splitSegments(lines).reduce((p, sg) => p.then(() => geminiSegment(lines, sg, map).catch(() => {})), Promise.resolve());
 }
 function playGemini(lines, onLine){
   const me = G_PLAY = {stopped:false, audio:null, stopAt:null};
@@ -1416,12 +1500,7 @@ function playGemini(lines, onLine){
         if (j !== shown) { shown = j; onLine && onLine(idx[j]); }
       };
       try {
-        await new Promise((res, rej) => {
-          const a = me.audio = new Audio(url);
-          a.ontimeupdate = () => tick(a); a.onplaying = () => tick(a);
-          a.onended = res; a.onerror = () => rej({code:'play'}); me.stopAt = res;
-          a.play().catch(rej);
-        });
+        await playUrl(me, url, tick);
       } catch(e) { if (me.stopped) return 'stopped'; throw {code:'play', at:idx[0]}; }
       if (me.stopped) return 'stopped';
       if (k < segs.length - 1) await new Promise(r => setTimeout(r, 300));
@@ -2082,6 +2161,8 @@ function renderListening(data, p){
   const picked = segs.map(s => s.questions.map(() => null));
   const total = segs.reduce((n, s) => n + s.questions.length, 0);
   let seg = 0;
+  const qTexts = segs.flatMap(s => s.questions.map(q => String(q.q)));
+  const prefetchQuestions = () => { if (useGeminiVoices()) questionSet(qTexts).catch(() => {}); };
   const transcriptHTML = lines => `<div class="transcript small">${lines.map(l => `<p><b>${esc(l.speaker)}:</b> ${esc(l.text)}</p>`).join('')}</div>`;
   function intro(){
     shell(`<div class="card"><h3>Listening: ${esc(p.name.replace(/^Part \d+ · /, ''))}</h3><ul class="tight ibul">
@@ -2091,7 +2172,7 @@ function renderListening(data, p){
       <li>Choose the best answer to each question.</li>
       ${mock ? '' : '<li>Practice mode: you can replay the recording and read each question on screen.</li>'}</ul></div>`);
     setNext(() => listen());
-    prefetchVoices(segs[0].script);
+    prefetchVoices(segs[0].script).then(() => { if (S.run === run) prefetchQuestions(); });
   }
   function listen(){
     if (seg > 0) prefetchVoices(segs[seg].script);
@@ -2215,7 +2296,7 @@ function renderListening(data, p){
       if (failed) { const t = $('#qtext'); if (t) t.hidden = false; }
       if (mock) partTimerSecs(30, advance);
     };
-    playFallback([{speaker:'Narrator', gender:'female', text:q.q}], qStart)
+    playQuestion(qTexts, num - 1, qStart)
       .then(() => afterAudio(false), () => afterAudio(true));
   }
   function finish(){

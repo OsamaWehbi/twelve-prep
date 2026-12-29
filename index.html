@@ -1783,7 +1783,7 @@ function viewHome(){
       <div><b>Mock from ${dateStr(m.created)}</b><p class="small muted">${SEC_ORDER.map(s => `${SECTIONS[s].name}: ${m.sections && m.sections[s] ? lv(m.sections[s].level) : 'not done'}`).join(' · ')}</p></div>
       <div class="row">${SEC_ORDER.filter(s => !(m.sections && m.sections[s])).map(s => { const pr = m.progress && m.progress.section === s && m.progress.idx > 0 ? m.progress : null; return `<button class="btn" data-act="resume" data-mock="${esc(m.id)}" data-sec="${s}">Continue ${SECTIONS[s].name}${pr ? ` (part ${pr.idx + 1} of ${pr.parts.length})` : ''}</button>`; }).join('')}<button class="btn ghost" data-act="del-mock" data-mock="${esc(m.id)}" aria-label="Delete the mock from ${esc(dateStr(m.created))}">Delete</button></div>
     </div>`).join('')}</section>` : ''}
-  ${(() => { const rows = testRows().filter(x => x.d).slice(0, 3); return rows.length ? `<section class="card"><div class="row between"><h2>Your latest tests</h2><button class="btn ghost" data-act="nav" data-v="progress">See all</button></div>
+  ${(() => { const rows = testRows().filter(x => x.d).slice(0, 3); return rows.length ? `<section class="card"><div class="row between"><h2>Your latest tests and practice</h2><button class="btn ghost" data-act="nav" data-v="progress">See all</button></div>
     ${rows.map(({a, d}) => `<div class="row between" style="border-top:1px solid var(--line);padding-top:12px"><div><b>${SECTIONS[d.section].name}: ${esc(d.name)}</b><p class="small muted">${dateStr(d.ts)} · ${d.complete ? 'level ' + lv(a ? a.level : d.level) : `${d.done} of ${d.count} parts done`}</p></div>${testButtons(a ? a.id : d.attId, d)}</div>`).join('')}</section>` : ''; })()}
   <section class="grid2">
     <div class="card">
@@ -1810,14 +1810,26 @@ function viewPractice(){
   app.innerHTML = `<div class="wrap">${topbar()}
   ${capNote()}
   <div class="row between"><div><h2>Practise one part</h2><p class="muted">Every attempt gets newly written content.</p></div>
-    <label class="toggle"><input type="checkbox" id="timedToggle" ${S.timed?'checked':''}> Use test-day timers</label></div>
+    <div class="row"><label class="toggle"><input type="checkbox" id="timedToggle" ${S.timed?'checked':''}> Use test-day timers</label><button class="btn" data-act="history">Your history</button></div></div>
   <div class="grid">
   ${SEC_ORDER.map(s => { const sec = SECTIONS[s]; return `<div class="card sec-card" style="--dot:${sec.color}">
     <div class="row between"><h3>${sec.name}</h3><span class="small muted">${sec.time}</span></div>
     <div class="partlist">${sec.parts.map(p => `<button class="partbtn" data-act="practice" data-sec="${s}" data-part="${p.key}"><span>${esc(p.name)}</span><span>${p.q ? p.q+' Q' : p.mins ? p.mins+' min' : (p.prep+'s / '+p.speak+'s')}</span></button>`).join('')}</div>
     <button class="btn" data-act="practice" data-sec="${s}" data-part="all">Whole ${sec.name} section</button>
   </div>`; }).join('')}
-  </div></div>`;
+  </div>
+  ${practiceCard()}
+  </div>`;
+}
+/* finished and unfinished practice, newest first; mock exam sections are listed in Progress only */
+function practiceCard(){
+  const all = testRows().filter(x => (x.d || x.a).mode !== 'mock');
+  const f = SEC_ORDER.includes(S.histSec) && all.some(x => (x.d || x.a).section === S.histSec) ? S.histSec : '';
+  const list = f ? all.filter(x => (x.d || x.a).section === f) : all, rows = S.allPractice ? list : list.slice(0, 10), k = keepDays();
+  return `<section class="card" id="history"><div class="row between"><h2>Your practice history</h2>${all.length ? `<label class="row small"><span class="muted">Show</span><select id="histSel" class="plain"><option value="">All skills</option>${SEC_ORDER.filter(s => all.some(x => (x.d || x.a).section === s)).map(s => `<option value="${s}" ${s === f ? 'selected' : ''}>${SECTIONS[s].name}</option>`).join('')}</select></label>` : ''}</div>
+  ${all.length ? `<p class="small muted">Open one to see your answers and corrections again. ${k ? `Answers are deleted after ${k} days, and your levels stay. You can change this in Progress.` : 'They stay until you delete them.'}</p>
+    ${rows.map(({a, d}) => { const x = a || d, score = x.total ? `${x.raw} of ${x.total} correct` : ''; return `<div class="row between" style="border-top:1px solid var(--line);padding-top:12px"><div><b>${SECTIONS[x.section].name}: ${esc(a ? a.partName : d.name)}</b><p class="small muted">${[dateStr(x.ts), d && !d.complete ? `${d.done} of ${d.count} parts done` : x.level == null ? 'not rated yet' : 'level ' + lv(x.level), score, d ? daysLeft(d) : 'answers no longer saved'].filter(Boolean).join(' · ')}</p></div>${testButtons(a ? a.id : d.attId, d)}</div>`; }).join('')}
+    ${list.length > rows.length ? `<div class="row"><button class="btn" data-act="all-practice">Show all ${list.length}</button></div>` : ''}` : '<p class="muted">Each part you finish is saved here with its corrections.</p>'}</section>`;
 }
 const daysLeft = d => { const k = keepDays(); if (!k) return ''; const n = Math.max(0, Math.ceil((d.ts + k * DAY - Date.now()) / DAY)); return n <= 1 ? 'deleted within a day' : `kept ${n} more days`; };
 /* every test, newest first: a saved test, a plain level from before tests were saved, or both */
@@ -1833,7 +1845,7 @@ function testButtons(id, d){
 }
 function testsCard(){
   const all = testRows(), rows = S.allTests ? all : all.slice(0, 15), k = keepDays();
-  return `<div class="card"><div class="row between"><h3>Your tests</h3><label class="row small"><span class="muted">Delete saved answers after</span><select id="keepSel" class="plain">${KEEP_CHOICES.map(n => `<option value="${n}" ${n === k ? 'selected' : ''}>${n ? n + ' days' : 'Never'}</option>`).join('')}</select></label></div>
+  return `<div class="card"><div class="row between"><h3>Your tests and practice</h3><label class="row small"><span class="muted">Delete saved answers after</span><select id="keepSel" class="plain">${KEEP_CHOICES.map(n => `<option value="${n}" ${n === k ? 'selected' : ''}>${n ? n + ' days' : 'Never'}</option>`).join('')}</select></label></div>
   <p class="small muted">Open a test to see your answers and corrections again. ${k ? `After ${k} days they are deleted automatically, but your levels stay in the charts.` : 'They stay until you delete them.'}</p>
   <div id="keepAsk"></div>
   ${rows.length ? `<div class="tablewrap"><table><tr><th>Date</th><th>What</th><th>Score</th><th>Level</th><th></th></tr>
@@ -2702,9 +2714,10 @@ function summaryHead(run){
       ${nextSec === 'speaking' ? '<button class="btn" data-act="nav" data-v="home">Do Speaking later or on my phone</button>' : ''}
       ${!run.complete && run.mode !== 'mock' ? `<button class="btn primary" data-act="continue-test" data-id="rev-${esc(run.attId)}">Continue this practice</button>` : ''}
       ${run.mode !== 'mock' ? `<button class="btn ${run.complete ? 'primary' : ''}" data-act="again">Practise again with new content</button>` : ''}
+      ${run.mode !== 'mock' ? '<button class="btn" data-act="history">Practice history</button>' : ''}
       <button class="btn" data-act="nav" data-v="progress">See progress</button>
     </div>
-    <p class="small muted">Saved with its corrections${keepDays() ? ' for ' + keepDays() + ' days' : ''}. Open or delete it any time in Progress.</p></div>`;
+    <p class="small muted">Saved with its corrections${keepDays() ? ' for ' + keepDays() + ' days' : ''}. Open or delete it any time in ${run.mode !== 'mock' ? 'Practice or ' : ''}Progress.</p></div>`;
   if (mockDone) body += `<div class="card"><p class="eyebrow">Mock exam complete</p><div class="grid">${SEC_ORDER.map(s => `<div><p class="small muted">${SECTIONS[s].name}</p><span class="levelbig" style="font-size:40px">${lv(mock.sections[s].level)}</span></div>`).join('')}</div></div>`;
   return body;
 }
@@ -2740,6 +2753,8 @@ const ACT = {
   practice: b => startRun({mode:'practice', section:b.dataset.sec, partKey:b.dataset.part}),
   'open-test': b => openTest(b.dataset.id),
   'continue-test': b => continueTest(b.dataset.id),
+  history: () => { ACT.nav({dataset:{v:'practice'}}); const h = $('#history'); if (h) h.scrollIntoView(); },
+  'all-practice': () => { S.allPractice = true; render(); },
   'all-tests': () => { S.allTests = true; render(); },
   'del-test': b => {
     if (!b.dataset.armed) {
@@ -2836,6 +2851,7 @@ app.addEventListener('change', e => {
   }
   if (e.target.name === 'theme') { S.ui.theme = e.target.value; saveUI(); applyTheme(); render(); }
   if (e.target.name === 'prov') { readAIInputs(); S.ai.provider = e.target.value; saveAI(); render(); }
+  if (e.target.id === 'histSel') { S.histSec = e.target.value; S.allPractice = false; render(); const h = $('#histSel'); if (h) h.focus(); }
   if (e.target.id === 'keepSel') {
     const n = +e.target.value, old = Object.values(S.reviews).filter(d => tooOld(d, n)).length;
     if (old) $('#keepAsk').innerHTML = `<div class="note small row"><span>This deletes the answers and corrections of ${old} older test${old === 1 ? '' : 's'} now.</span><button class="btn small danger" data-act="keep-yes" data-n="${n}">Delete and change</button><button class="btn small" data-act="keep-no">Cancel</button></div>`;

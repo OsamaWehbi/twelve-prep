@@ -90,7 +90,20 @@ nav{display:flex;gap:4px;flex-wrap:wrap}
 .pblock{padding-bottom:12px;border-bottom:1px dashed var(--line)}
 .pblock:last-child{border-bottom:0}
 select.gap{font:inherit;font-size:15px;padding:2px 6px;border-radius:6px;border:1px solid var(--accent);background:var(--accent-soft);color:var(--ink);max-width:100%}
+.exam select.gap{field-sizing:content;min-width:64px;min-height:30px;vertical-align:middle;background:var(--surface);text-overflow:ellipsis}
+.gn{color:var(--accent)}
+.mline{display:flex;gap:10px;align-items:flex-start;line-height:1.9;margin:0 0 10px;max-width:none}
+.passage .mline{max-width:none}
+.mline>span:last-child{min-width:0}
+.exam .menus{background:var(--accent-soft)}
+.picopt{font-size:46px;line-height:1.25}
+.picopts .opt{align-items:center}
+.either{text-align:center;display:flex;flex-direction:column;gap:6px}
 .tablewrap{overflow-x:auto}
+.flyer>h3,.flyer>p{text-align:center}
+.fcards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(190px,100%),1fr));gap:10px;margin:10px 0}
+.fcard{border:1px solid var(--line);border-radius:8px;padding:12px;background:var(--surface);display:flex;flex-direction:column;gap:6px}
+.fpic{font-size:40px;line-height:1.2;text-align:center}
 table{border-collapse:collapse;width:100%;font-size:14px}
 th,td{border:1px solid var(--line);padding:8px 10px;text-align:left;vertical-align:top}
 th{background:var(--surface-2);font-weight:600}
@@ -223,12 +236,12 @@ select.plain{font:inherit;padding:6px 10px;border-radius:8px;border:1px solid va
 const SEC_ORDER = ['listening','reading','writing','speaking'];
 const SECTIONS = {
   listening:{name:'Listening',color:'var(--c-l)',time:'46–55 min',parts:[
-    {key:'L1',name:'Part 1 · Problem Solving',q:8,segs:[3,2,3],words:'800-950',speakers:'Exactly 2 speakers.',desc:'A conversation between two people in which one person has a problem and the other helps to solve it (for example a customer and a service agent, or two neighbours). It is heard in 3 consecutive sections.'},
-    {key:'L2',name:'Part 2 · Daily Life Conversation',q:5,segs:[5],words:'420-520',speakers:'Exactly 2 speakers.',desc:'A casual everyday conversation between two people (friends, co-workers or family).'},
-    {key:'L3',name:'Part 3 · Listening for Information',q:6,segs:[6],words:'550-650',speakers:'Exactly 2 speakers.',desc:'A conversation in which one person gives detailed information to another (an advisor, clerk or coordinator explaining a program, service or process).'},
-    {key:'L4',name:'Part 4 · News Item',q:5,segs:[5],words:'340-420',speakers:'Exactly 1 speaker (a news reporter), split into 6-8 lines, one per paragraph.',desc:'A single news reporter presenting a local Canadian news story.'},
-    {key:'L5',name:'Part 5 · Discussion',q:8,segs:[8],words:'800-950',speakers:'Exactly 3 speakers.',desc:'A discussion among three people (co-workers in a meeting, family members, or community members) who weigh options and reach a decision.'},
-    {key:'L6',name:'Part 6 · Viewpoints',q:6,segs:[6],words:'600-720',speakers:'Exactly 1 speaker (a radio host), split into 7-10 lines, one per paragraph.',desc:'A single speaker reporting on a public issue and presenting two contrasting viewpoints with their supporting arguments.'}
+    {key:'L1',name:'Part 1 · Problem Solving',q:8,segs:[3,2,3],words:'540-620 (about 180-210 in each section)',speakers:'Exactly 2 speakers.',desc:'A conversation between two people in which one person has a problem and the other helps to solve it (for example a customer and a service agent, or two neighbours). It is heard in 3 consecutive sections.'},
+    {key:'L2',name:'Part 2 · Daily Life Conversation',q:5,segs:[5],words:'400-460',speakers:'Exactly 2 speakers.',desc:'A casual everyday conversation between two people (friends, co-workers or family).'},
+    {key:'L3',name:'Part 3 · Listening for Information',q:6,segs:[6],words:'430-500',speakers:'Exactly 2 speakers.',desc:'A conversation in which one person gives detailed information to another (an advisor, clerk or coordinator explaining a program, service or process).'},
+    {key:'L4',name:'Part 4 · News Item',q:5,segs:[5],menu:4,words:'190-230',speakers:'Exactly 1 speaker (a news reporter), split into 4-5 lines, one per paragraph.',desc:'A single news reporter presenting a local Canadian news story.'},
+    {key:'L5',name:'Part 5 · Discussion',q:8,segs:[8],menu:4,words:'460-540',speakers:'Exactly 3 speakers.',desc:'A discussion among three people (co-workers in a meeting, family members, or community members) who weigh options and reach a decision.'},
+    {key:'L6',name:'Part 6 · Viewpoints',q:6,segs:[6],menu:5,words:'460-540',speakers:'Exactly 1 speaker (a radio host), split into 5-7 lines, one per paragraph.',desc:'A single speaker reporting on a public issue and presenting two contrasting viewpoints with their supporting arguments.'}
   ]},
   reading:{name:'Reading',color:'var(--c-r)',time:'43 min',parts:[
     {key:'R1',name:'Part 1 · Correspondence',q:11,mins:11},
@@ -914,15 +927,33 @@ function errMsg(e){
   return 'Something went wrong while talking to the AI. Try again.';
 }
 
-const GEN = `You are an expert item writer for the CELPIP-General test (Canadian English proficiency). Write ORIGINAL practice material that matches the authentic CELPIP format and difficulty (aimed at test takers between levels 7 and 10). Use Canadian settings, names, and spelling (colour, centre, neighbour, cheque). Invented company and organisation names must sound realistic for the city or province used (e.g. no "Hydro" electricity company in Alberta); when unsure, use a generic name such as "your electricity provider" or "Maple Leaf Internet". Never copy official test material. All JSON strings must be valid (escape double quotes).
-VOCABULARY (very important): the real test uses the everyday English that ordinary Canadians use at work, at home, in stores, in emails and on the local news. Write the way a normal adult speaks or writes, not like a novel, a textbook or a thesaurus.
+const GEN_BASE = `You are an expert item writer for the CELPIP-General test (Canadian English proficiency). Write ORIGINAL practice material that matches the authentic CELPIP format and difficulty (aimed at test takers between levels 7 and 10). Use Canadian settings, names, and spelling (colour, centre, neighbour, cheque). Invented company and organisation names must sound realistic for the city or province used (e.g. no "Hydro" electricity company in Alberta); when unsure, use a generic name such as "your electricity provider" or "Maple Leaf Internet". Never copy official test material. All JSON strings must be valid (escape double quotes).`;
+const VOCAB = `VOCABULARY (very important): the real test uses the everyday English that ordinary Canadians use at work, at home, in stores, in emails and on the local news. Write the way a normal adult speaks or writes, not like a novel, a textbook or a thesaurus.
 - Use mostly common, high-frequency words (roughly the 3,000 most common English words) and familiar everyday collocations and phrasal verbs (sort out, look into, run late, drop off, figure out, pick up, a good deal, on short notice).
 - Harder items should get their difficulty from ideas, implied meaning, attitude and detail, not from rare words. At most a few less common but still well-known words per passage (for example renovation, reimbursement, eligible, commute, deadline).
 - Never use rare, literary, archaic, poetic, academic or overly formal words, or words most native speakers would have to look up (for example: ameliorate, perfunctory, salubrious, quotidian, myriad, plethora, juxtapose, ubiquitous, burgeoning, exacerbate, egregious, nascent).
 - No idioms that sound old-fashioned or British-only; use natural Canadian everyday wording.
 - Multiple-choice options and gap-fill choices must also use common words; the challenge is choosing the option that fits the meaning, not knowing an unusual word.`;
+const GEN = GEN_BASE + '\n' + VOCAB;
+/* the official Reading articles (Parts 3 and 4) use some harder words than the rest of the test */
+const VOCAB_ARTICLE = `VOCABULARY (very important): this is an article for the general public, like a good magazine or news site, not a school textbook and not a novel.
+- Most words are common, but include 6 to 10 less common words that an educated adult reader knows (words of the level of: exacerbate, reluctant, morphology, panacea, prone, subsidize, deteriorate, embedded, amalgamate, scarce, cohesive). Choose different words that suit the topic; do not reuse this list.
+- The text around a harder word usually helps the reader work out its meaning. Explain a technical term briefly when it first appears.
+- Statements, questions and options may use one or two such words, often as a paraphrase of simpler words in the text (or the other way round), but an answer must never depend only on knowing one rare word.
+- No archaic or poetic words and no British-only idioms.`;
+const STEM_RULES = `QUESTION STYLE (very important): write the multiple-choice questions as UNFINISHED SENTENCES that the chosen option completes, as on the real test. "q" is the beginning of a sentence about the text, with no question mark and no blank line or dots at the end (for example "Maria decided to move because" or "The writer seems"). Each option is the rest of that sentence, starts in lower case unless it begins with a name, ends with a period, and reads as natural, correct grammar after "q". Keep options short, usually 2 to 9 words, similar in length and in form. At most one question in the part may be a normal question with a question mark.`;
 const MC_RULES = `Each multiple-choice question has exactly 4 options and one correct answer ("answer" is its 0-based index). Distractors must be plausible: words that were mentioned, wrong details, or partial truths. Spread the correct index evenly across 0-3.`;
 
+/* how each Listening part asks its questions, as in the official samples */
+const HEARD_Q = 'QUESTION STYLE: each "q" is a normal question that is only heard, never shown, so keep it short and clear (6 to 16 words). Options are short, usually 1 to 8 words, all in the same form (all reasons with "because", all feelings, all actions, or all short sentences).';
+const LISTEN_STYLE = {
+  L1:HEARD_Q + ` Exactly ONE question, in the first section, has PICTURES as its options: it asks about a place, an object or an activity (for example where someone wants to go, or what someone was doing). For that question only, "options" are plain descriptions of 2 to 5 words and "emojis" is an array of 4 strings, each 1 to 3 emoji that clearly picture the matching option; the four pictures must be easy to tell apart, and all four things should come up in or fit the conversation. In every other question "emojis" is null.`,
+  L2:HEARD_Q,
+  L3:HEARD_Q,
+  L4:'QUESTION STYLE: each "q" is the beginning of a sentence about the news item, with no question mark and no blank at the end (for example "The news item is about" or "The two other families"). Each option finishes that sentence in 1 to 8 words, reads as natural, correct grammar after "q", and ends with a period. The first one asks what the news item is about.',
+  L5:'QUESTION STYLE: each "q" is a full question with a question mark, shown on screen. Mix: the main topic; what the speakers are mainly doing; which saying or statement one speaker would agree with; one speaker\'s attitude to a person or idea; something that must be true about someone; what two speakers disagree on; what someone agrees to do in the end. Options are 1 to 10 words.',
+  L6:'QUESTION STYLE: each "q" is the beginning of a sentence about the report, with no question mark and no blank at the end (for example "Supporters believe the plan will" or "According to the critic, the program"). Each option finishes that sentence in 3 to 10 words, reads as natural, correct grammar after "q", and ends with a period. Cover the main topic, what each side believes, one effect or result, and what happens next.'
+};
 function listeningPrompt(p){
   const segs = p.segs;
   return `${GEN}
@@ -930,23 +961,34 @@ Create CELPIP Listening ${p.name}.
 Format: ${p.desc}
 Topic idea (adapt freely): ${listeningTopic(p.key)}.${avoidRecent('L:' + p.key)}
 ${segs.length > 1 ? `Return ${segs.length} segments (the conversation continues across them). Questions per segment: ${segs.join(', ')}.` : `Return 1 segment with ${segs[0]} questions.`}
-Script: natural spoken English with contractions, ${p.words} words in total across all segments (at least the lower number: real CELPIP recordings are long, several minutes each, and full of details such as times, prices, names, changes of plan and opinions that the questions test). ${p.speakers} Each script line is one speaker turn. Give each speaker a first name and a gender ("female" or "male").
+Script: natural spoken English with contractions, ${p.words} words in total across all segments (stay inside this range: it matches the real recordings, which are short but dense, full of details such as times, prices, names, changes of plan and opinions that the questions test). ${p.speakers} Each script line is one speaker turn. Give each speaker a first name and a gender ("female" or "male").
 Questions: mix detail, inference, purpose and speaker-attitude questions, at the real CELPIP difficulty: at least a third need inference (what a speaker implies, feels or will probably do next) rather than a fact stated once. Wrong options should reuse words and details that really appear in the recording but do not answer the question, so choosing by matching words fails. Paraphrase; never repeat the exact wording of the answer from the script. They must not be answerable without listening. ${MC_RULES}
+${LISTEN_STYLE[p.key]}
 Reply with only JSON:
-{"title":"short title","context":"One sentence the test taker reads before listening, e.g. You will hear a conversation between a tenant and a property manager.","segments":[{"script":[{"speaker":"Name","gender":"female","text":"..."}],"questions":[{"q":"...","options":["...","...","...","..."],"answer":0,"explanation":"Why, quoting the audio briefly"}]}]}`;
+{"title":"short title","context":"One sentence the test taker reads before listening, e.g. You will hear a conversation between a tenant and a property manager.","segments":[{"script":[{"speaker":"Name","gender":"female","text":"..."}],"questions":[{"q":"...","options":["...","...","...","..."],"answer":0,"explanation":"Why, quoting the audio briefly"${p.key === 'L1' ? ',"emojis":null' : ''}}]}]}`;
 }
 const READ_FORMAT = {
-  R1:`Part 1: Reading Correspondence. passages[0]: a personal or semi-formal email (340-390 words) with a heading line like "From: ... / Subject: ...". passages[1]: a reply email (160-190 words) containing exactly 5 gaps written [[1]] to [[5]]. questions: first 6 multiple-choice questions about passages[0] (each with "blank": null), then 5 gap questions with "blank": 1 to 5 and "q": "" whose 4 options are words or short phrases; only one fits the meaning of both emails. 11 questions in total. "diagram": null.`,
-  R2:`Part 2: Reading to Apply a Diagram. "diagram": a realistic diagram given as a table (e.g. a comparison of 3-4 gym memberships, moving companies, course schedules or rental cars) with "title", 4-5 "columns" and 4-5 "rows" of concrete details (prices, times, features), including conditions inside cells such as "weekdays only", "after 6 p.m.", "+$15 delivery" or "members save 10%", so options are close and easy to confuse. passages[0]: an email (200-240 words) where someone discusses choosing among these options, with exactly 5 gaps [[1]] to [[5]]; filling each gap requires reading the diagram. questions: 5 gap questions ("blank": 1 to 5, "q": "", 4 options each), then 3 multiple-choice questions about the email and diagram ("blank": null). 8 questions in total.`,
-  R3:`Part 3: Reading for Information. passages: exactly 4 paragraphs with headings "A", "B", "C", "D" (each 120-150 words) forming one informational article. questions: 9 statements ("q" is the statement, "blank": null), each with options exactly ["A","B","C","D","E: Not given in any paragraph"] (5 options). "answer" is the index of the paragraph containing that information, or 4 if no paragraph does. Use "Not given" for 1 or 2 statements. Paraphrase; never repeat the paragraph wording. "diagram": null.`,
-  R4:`Part 4: Reading for Viewpoints. passages[0]: a news or magazine article (450-520 words) presenting two or more viewpoints on a public issue. passages[1]: a reader's comment (140-170 words) responding to the article with exactly 5 gaps [[1]] to [[5]]. questions: 5 multiple-choice questions about the article ("blank": null), then 5 gap questions ("blank": 1 to 5, "q": "", 4 options each). 10 questions in total. "diagram": null.`
+  R1:`Part 1: Reading Correspondence. passages[0]: a personal or semi-formal email (340-380 words) with a heading line like "From: ... / Subject: ...". passages[1]: a reply email (100-130 words) containing exactly 5 gaps written [[1]] to [[5]]. questions: first 6 multiple-choice questions about passages[0] (each with "blank": null), then 5 gap questions with "blank": 1 to 5 and "q": "" whose 4 options are words or short phrases; only one fits the meaning of both emails. 11 questions in total. "diagram": null.
+Mix for the 6 multiple-choice questions: 3 or 4 about facts that must be worked out (where someone is now, what happens first, how or why something was done, what the real problem was), and 2 or 3 about the whole message: the writer's feeling or tone, the relationship between the people, why the message was written, or which detail matters most.`,
+  R2:`Part 2: Reading to Apply a Diagram. "diagram": a flyer or set of picture cards comparing 4 options, NOT a table: {"title":"business or topic name","tagline":"short line under the title, or empty","cards":[{"name":"option name","emoji":"one emoji that pictures it","intro":"one short line, or empty","facts":["3 to 5 short facts of 2 to 9 words"],"price":"price and size, time or duration"}],"footer":"one line with an offer, a deadline or how to order, or empty"}. The facts are not in the same order on every card and not every card gives the same kind of fact, so the reader has to search. Include conditions such as "weekdays only", "after 6 p.m.", "+$15 delivery" or "members save 10%", so options are close and easy to confuse. passages[0]: an email (140-170 words) in which someone writes about these options, with exactly 5 gaps [[1]] to [[5]]; filling each gap requires reading the diagram, and the best answer may be what options have in common, how two of them compare, or what the writer therefore prefers. questions: 5 gap questions ("blank": 1 to 5, "q": "", 4 options each), then 3 multiple-choice questions ("blank": null). 8 questions in total.
+Mix for the 3 multiple-choice questions: they need the whole email, for example who the writer probably is or how the people know each other, the main purpose of the email or the plan, the writer's attitude, or how the writer probably got the flyer. None may simply repeat a fact from one card.`,
+  R3:`Part 3: Reading for Information. passages: exactly 4 paragraphs with headings "A", "B", "C", "D" (each 85-120 words) forming one informational article. questions: 9 statements ("q" is the statement, a complete sentence, "blank": null), each with options exactly ["A","B","C","D","E: Not given in any paragraph"] (5 options). "answer" is the index of the paragraph containing that information, or 4 if no paragraph does. Paraphrase; never repeat the paragraph wording. "diagram": null.
+Mix for the 9 statements: some about one precise detail, and at least 3 that sum up an idea from a whole paragraph or need two sentences put together. A "not given" statement must sound believable and use words and ideas from the article (for example claim a cause, a comparison or an effect the article never states), and must not be stated or clearly implied anywhere.`,
+  R4:`Part 4: Reading for Viewpoints. passages[0]: a news or magazine article (340-400 words) presenting two or more viewpoints on a public issue. passages[1]: a reader's comment (95-135 words) responding to the article with exactly 5 gaps [[1]] to [[5]]. questions: 5 multiple-choice questions about the article ("blank": null), then 5 gap questions ("blank": 1 to 5, "q": "", 4 options each). 10 questions in total. "diagram": null.
+Mix for the 5 multiple-choice questions, in the order that suits the article: what the article is mainly about; what one named person believes or predicts would happen; who would probably agree with a named person, or what a person's reaction shows; what one paragraph does in the article, or an exact detail; and what the author's tone supports or the result showed.
+The comment: the reader has a personal connection to the issue and agrees with one person in the article on one point but not on another. The gaps are mostly phrases of 3 to 8 words that report what a named person thinks or give the reader's own position, and one gap may be a linking phrase that shows agreement or disagreement.`
 };
 function readingPrompt(p){
-  return `${GEN}
-Create CELPIP Reading ${READ_FORMAT[p.key]}
+  const article = p.key === 'R3' || p.key === 'R4', none = 1 + Math.floor(Math.random() * 3);   /* the official samples have 1 to 3 "not given" statements */
+  const extra = p.key === 'R3' ? `Exactly ${none} of the 9 statements ${none === 1 ? 'is' : 'are'} "Not given" (answer 4). Every paragraph is the answer to at least one statement, and the statements are not in paragraph order.`
+    : p.key === 'R2' && Math.random() < 1/3 ? 'In this one, the flyer comes from a business and the email is written to it: passages[0] starts with the lines "To: [[1]]", "From: ..." and "Date: ...", so gap 1 is who the email is sent to. Its 4 options are names or departments that sound alike, and only one matches the flyer. Do not name the business anywhere else in the email.' : '';
+  return `${GEN_BASE}
+${article ? VOCAB_ARTICLE : VOCAB}
+Create CELPIP Reading ${READ_FORMAT[p.key]}${extra ? '\n' + extra : ''}${p.key === 'R3' ? '' : '\n' + STEM_RULES}
 Topic idea (adapt freely): ${readingTopic(p.key)}.${avoidRecent('R:' + p.key)}
-Separate paragraphs inside a passage with \\n\\n. ${MC_RULES} (Part 3 uses 5 options as described.)
-Difficulty: match the real CELPIP Reading test, which most practice material makes too easy. Pack the texts with specific details that are easy to mix up: several dates, times, prices, numbers, names and places; conditions and exceptions ("only if", "except on weekends", "unless"); plans or opinions that change partway through; and two or three similar options. Questions should test those details exactly, so a reader who only skims for the main idea gets them wrong. Use moderately complex texts with some less familiar topics. At least a third of the questions must need inference: combining information from two places in the text or from both texts, the writer's attitude or purpose, or the relationship between writer and reader. Paraphrase everything: the correct option must not copy the wording of the text. Wrong options must be tempting: they reuse words and details from the text but do not match its meaning, are true but do not answer the question, or are only partly true.
+Separate paragraphs inside a passage with \\n\\n. ${p.key === 'R3' ? '' : MC_RULES}
+Keep every text inside its word range: the real texts are this short but dense.
+Difficulty: match the real CELPIP Reading test, which most practice material makes too easy. Pack the texts with specific details that are easy to mix up: several dates, times, prices, numbers, names and places; conditions and exceptions ("only if", "except on weekends", "unless"); plans or opinions that change partway through; and two or three similar options. Detail questions should test those details exactly, so a reader who only skims gets them wrong; the other questions test understanding of the whole text (tone, purpose, main idea, who would agree), so a reader who only hunts for matching words gets them wrong too. Use moderately complex texts with some less familiar topics. At least a third of the questions must need inference: combining information from two places in the text or from both texts, the writer's attitude or purpose, or the relationship between writer and reader. Paraphrase everything: the correct option must not copy the wording of the text. Wrong options must be tempting: they reuse words and details from the text but do not match its meaning, are true but do not answer the question, or are only partly true.
 Fill-in-the-blank (gap) questions must be as hard as the real test: all 4 options are the same kind of word or phrase and every one fits the sentence grammatically, so grammar alone never gives the answer. The right option depends on meaning found elsewhere: a detail, opinion or change of plan in the first text (or in the diagram), often several sentences away from the gap. Use short phrases as options as often as single words. Wrong options are words or ideas from the texts used in the wrong place, near-synonyms with the wrong nuance (positive instead of negative, certain instead of unsure, before instead of after), or what someone said earlier but later changed.
 Reply with only JSON:
 {"title":"short title","passages":[{"heading":"...","text":"..."}],"diagram":null,"questions":[{"blank":null,"q":"...","options":["...","...","...","..."],"answer":0,"explanation":"short reason pointing to the text"}]}`;
@@ -954,24 +996,24 @@ Reply with only JSON:
 function writingPrompt(p){
   if (p.key === 'W1') return `${GEN}
 Create a CELPIP Writing Task 1 (Writing an Email) prompt. Topic idea (adapt freely): ${wsTopic('W1')}.${avoidRecent('W1')}
-Give a realistic situation (2-3 sentences) and exactly 3 bullet points the email must cover (for example: describe what happened, explain how it affected you, say what you want done). The recipient may be formal (a company, manager, landlord) or informal (a friend).
-Reply with only JSON: {"title":"short title","situation":"...","bullets":["...","...","..."]}`;
+Give a realistic situation (2-3 sentences) and exactly 3 bullet points the email must cover, each one short instruction that starts with a verb (for example: describe what happened, explain how it affected you, say what you want done). "to" is who the email goes to, as it fits after "Write an email to" (for example "the building manager" or "your friend Priya"). The recipient may be formal (a company, manager, landlord) or informal (a friend).
+Reply with only JSON: {"title":"short title","situation":"...","to":"...","bullets":["...","...","..."]}`;
   return `${GEN}
 Create a CELPIP Writing Task 2 (Responding to Survey Questions) prompt. Topic idea (adapt freely): ${wsTopic('W2')}.${avoidRecent('W2')}
-Give a short context (2-3 sentences) about a community, workplace or city decision, then two realistic options that both have clear pros and cons.
-Reply with only JSON: {"title":"short title","context":"...","optionA":"...","optionB":"..."}`;
+Give a short context (2-3 sentences) about a community, workplace or city decision, then two realistic options that both have clear pros and cons. "title" is the name of the survey and ends with "Survey". Each option is either a short name, a colon and one sentence that says what it includes, or one sentence that starts with "I think we should"; both options use the same form.
+Reply with only JSON: {"title":"... Survey","context":"...","optionA":"...","optionB":"..."}`;
 }
 function speakingPrompt(){
   return `${GEN}
 Create a complete CELPIP Speaking test (8 tasks) with fresh, varied situations.
 Every task must have a different setting, different people and a different problem: no two tasks may share a theme (for example not two about neighbours, pets, moving or work). Topic ideas, one per task, adapt freely: Task 1 (advice for): ${wsTopic('S1')}; Task 2 (talk about): ${wsTopic('S2')}; Tasks 3-4 scene: ${wsTopic('S3')}; Task 5 (choose between): ${wsTopic('S5')}; Task 6 (dilemma): ${wsTopic('S6')}; Task 7 (opinion): ${wsTopic('S7')}?; Task 8 (unusual item): ${wsTopic('S8')}.${avoidRecent('S')}
 Reply with only JSON:
-{"t1":{"prompt":"Task 1 Giving Advice: 2-3 sentences describing a friend or family member's situation, ending with what advice to give."},
+{"t1":{"prompt":"Task 1 Giving Advice: 2 or 3 short sentences to the test taker: what a friend, classmate, co-worker or family member's situation is, then what to advise them about."},
 "t2":{"prompt":"Task 2: ask the test taker to talk about a specific personal experience (e.g. a time you ...). Include 2-3 guiding questions."},
 "scene":{"description":"The picture for Tasks 3 and 4, to be drawn as a cartoon: ONE everyday scene (max 60 words) with 5-6 clearly separate people or groups, each doing one simple, easy-to-draw action, each with its place (left, centre, right, foreground, background), plus one visible detail that suggests what will happen next (e.g. dark clouds, a ball rolling toward the road, a dog pulling at a leash).","search":"2-4 plain English words to find a real photo of a similar scene, as a backup"},
-"t5":{"situation":"Task 5: 1-2 sentences, e.g. Your family is choosing between two ... ","optionA":{"name":"...","details":["3-4 short facts: price, size, location, feature"]},"optionB":{"name":"...","details":["..."]},"persuade":"One sentence: who prefers the other option, and that you must persuade them your choice is better."},
-"t6":{"situation":"Task 6: a difficult situation of 3-4 sentences where you must choose between two people or two actions.","optionA":"Option A: ...","optionB":"Option B: ...","instruction":"Pick one of the two options and say what you would tell that person."},
-"t7":{"context":"1-2 sentences of background on a public issue","question":"An opinion question, e.g. Should ...? Explain your reasons."},
+"t5":{"situation":"Task 5: 1-2 sentences, e.g. Your family is choosing between two ... ","optionA":{"name":"...","emoji":"1 to 3 emoji that picture it","details":["exactly 4 short facts: price, size, location, feature"]},"optionB":{"name":"...","emoji":"...","details":["the same 4 kinds of facts, with different values"]},"persuade":"One sentence: who prefers the other option, and that you must persuade them your choice is better."},
+"t6":{"situation":"Task 6: a difficult situation of 3-4 sentences where you must choose between two people or two actions.","optionA":"Talk to [first person]. Explain why ...","optionB":"Talk to [the other person]. Explain why ..."},
+"t7":{"question":"One opinion question on an everyday or public issue, starting with Do you think, followed by: Explain your reasons."},
 "unusual":{"description":"The picture for Task 8, to be drawn as a cartoon: ONE strange imaginary object (max 40 words) such as a sofa shaped like a giant shoe or a bicycle with an umbrella roof: its shape, colours, size and 2-3 parts, shown alone on a simple background.","search":"2-4 plain English words to find a real photo of a strange object, as a backup","prompt":"Task 8: You are talking on the phone with someone (say who and why it matters). Describe the unusual item in the picture in detail so they understand it, and explain... Do not say what the item is."}}`;
 }
 function artCheckPrompt(which){
@@ -1044,13 +1086,18 @@ description: 90-150 words in plain English: who and what is where (left, centre,
 function validMC(q, n=4){
   return q && typeof q === 'object' && Array.isArray(q.options) && q.options.length === n && Number.isInteger(+q.answer) && +q.answer >= 0 && +q.answer < n;
 }
+/* picture answers: only when there are four different pictures */
+function pictureOpts(q){
+  const e = Array.isArray(q.emojis) ? q.emojis.map(x => String(x || '').trim()) : [];
+  return e.length === 4 && e.every(x => x && x.length <= 40 && !/[a-z]/i.test(x)) && new Set(e).size === 4 ? e : null;
+}
 async function genPart(section, p, run){
   if (section === 'listening') {
     const d = await askJSON(listeningPrompt(p), {task:'gen'});
     if (!d || !Array.isArray(d.segments)) throw {code:'bad_content'};
     d.segments = d.segments.filter(s => Array.isArray(s.script) && s.script.length).map(s => ({
       script: s.script.filter(l => l && l.text).map(l => ({speaker:String(l.speaker||'Speaker'), gender:l.gender, text:String(l.text)})),
-      questions: (s.questions||[]).filter(q => validMC(q)).map(q => ({...q, answer:+q.answer}))
+      questions: (s.questions||[]).filter(q => validMC(q)).map(q => ({...q, answer:+q.answer, emojis:pictureOpts(q)}))
     })).filter(s => s.questions.length);
     if (!d.segments.length) throw {code:'bad_content'};
     remember('L:' + p.key, d.title || (d.context || ''));
@@ -1062,6 +1109,7 @@ async function genPart(section, p, run){
     const n = p.key === 'R3' ? 5 : 4;
     d.questions = d.questions.filter(q => validMC(q, n)).map(q => ({...q, answer:+q.answer, blank: q.blank == null || q.blank === '' ? null : +q.blank}));
     if (!d.questions.length) throw {code:'bad_content'};
+    if (p.key === 'R2' && !diagramHTML(d.diagram)) throw {code:'bad_content'};
     remember('R:' + p.key, d.title || ((d.passages || [])[0] || {}).heading);
     return d;
   }
@@ -1195,8 +1243,8 @@ function buildSpeakingTask(key, s, img){
     case 'S3': { const t='Describe what is going on in this picture in as much detail as you can. Imagine you are talking to someone who cannot see it.', d = (img ? img.description : g(s.scene,'description')).split(' What may happen next:')[0]; return {prompt:t, img, desc:d, taskText:t+' [Picture contents: '+d+']'}; }
     case 'S4': { const t='Look at this picture. What do you think is likely to happen next, and why?', d = (img ? img.description : g(s.scene,'description')).replace(' What may happen next:', ' Examples only, any sensible prediction that fits the picture is just as good:'); return {prompt:t, img, desc:d, taskText:t+' [Picture contents: '+d+']'}; }
     case 'S5': return {situation:g(s.t5,'situation'), A:(s.t5&&s.t5.optionA)||{}, B:(s.t5&&s.t5.optionB)||{}, persuade:g(s.t5,'persuade'), taskText:g(s.t5,'situation')+' '+g(s.t5,'persuade')};
-    case 'S6': { const t5=s.t6||{}; return {prompt:g(t5,'situation'), options:[g(t5,'optionA'), g(t5,'optionB')], extra:g(t5,'instruction'), taskText:[g(t5,'situation'), g(t5,'optionA'), g(t5,'optionB'), g(t5,'instruction')].join(' ')}; }
-    case 'S7': return {prompt:g(s.t7,'context'), extra:g(s.t7,'question'), taskText:g(s.t7,'context')+' '+g(s.t7,'question')};
+    case 'S6': { const t6=s.t6||{}, o=k => g(t6,k).replace(/^Option [AB]:\s*/i, ''); return {prompt:g(t6,'situation'), either:[o('optionA'), o('optionB')], taskText:g(t6,'situation')+' Choose ONE. EITHER: '+o('optionA')+' OR: '+o('optionB')}; }
+    case 'S7': { const c = g(s.t7,'context'), q = g(s.t7,'question'); return {prompt:c || 'Answer this question.', extra:'Question: ' + q, taskText:(c + ' ' + q).trim()}; }
     case 'S8': { const t = (img && img.prompt) || g(s.unusual,'prompt'), d = img ? img.description : g(s.unusual,'description'); return {prompt:t, img, desc:d, taskText:t+' [Picture contents: '+d+']'}; }
   }
 }
@@ -2174,32 +2222,44 @@ function renderListening(data, p){
   const total = segs.reduce((n, s) => n + s.questions.length, 0);
   let seg = 0;
   const qTexts = segs.flatMap(s => s.questions.map(q => String(q.q)));
-  const prefetchQuestions = () => { if (useGeminiVoices()) questionSet(qTexts).catch(() => {}); };
+  /* Parts 4 to 6: all questions together on one page with drop-down menus, not read aloud */
+  const prefetchQuestions = () => { if (!p.menu && useGeminiVoices()) questionSet(qTexts).catch(() => {}); };
   const transcriptHTML = lines => `<div class="transcript small">${lines.map(l => `<p><b>${esc(l.speaker)}:</b> ${esc(l.text)}</p>`).join('')}</div>`;
   function intro(){
     shell(`<div class="card"><h3>Listening: ${esc(p.name.replace(/^Part \d+ · /, ''))}</h3><ul class="tight ibul">
       ${segs.length > 1
         ? `<li>You will hear a conversation in ${segs.length} sections. You will hear each section only once.</li><li>After each section, you will answer ${segs.map(s => s.questions.length).join(', then ')} questions, one at a time. You will hear each question only once.</li>`
+        : p.menu ? `<li>You will hear the recording only once.</li><li>Then ${total} questions will appear together on one page.</li>`
         : `<li>You will hear the recording only once.</li><li>Then you will answer ${total} questions, one at a time. You will hear each question only once.</li>`}
-      <li>Choose the best answer to each question.</li>
-      ${mock ? '' : '<li>Practice mode: you can replay the recording and read each question on screen.</li>'}</ul></div>`);
-    setNext(() => listen());
+      <li>${p.menu ? 'Pick the best answer from each drop-down menu (▾).' : 'Choose the best answer to each question.'}</li>
+      ${mock ? '' : `<li>Practice mode: you can replay the recording${p.menu ? '' : ' and read each question on screen'}.</li>`}</ul></div>`);
+    setNext(() => data.context ? about() : listen());
     prefetchVoices(segs[0].script).then(() => { if (S.run === run) prefetchQuestions(); });
   }
+  function about(){
+    shell(`<div class="card"><p class="ihead">Instructions</p><p>${esc(data.context)}</p></div>`);
+    setNext(() => listen());
+  }
+  /* 10 seconds between the sections of Part 1 */
+  function between(){
+    prefetchVoices(segs[seg].script);
+    shell(`<div class="card"><p class="ihead">The ${['first','second','third','fourth'][seg] || 'next'} section of the conversation starts shortly.</p>${statusBox('⏱', 'Preparation Time', '<div class="val" id="ptime"></div>')}</div>`);
+    const go = () => { clearTimers(); listen(); };
+    countdown(10, $('#ptime'), go, 0);
+    setNext(go);
+  }
   function listen(){
-    if (seg > 0) prefetchVoices(segs[seg].script);
     const lines = segs[seg].script;
     const speakers = [...new Set(lines.map(l => l.speaker))];
     shell(`<div class="card">
       <p class="ihead">${p.key === 'L5' ? 'Watch and listen to the discussion. You will hear it only once.' : `Listen to the ${segs.length > 1 ? `conversation (section ${seg+1} of ${segs.length})` : 'recording'}. You will hear it only once.`}</p>
-      ${seg === 0 && data.context ? `<p>${esc(data.context)}</p>` : ''}
       <div class="stage${p.key === 'L5' ? ' video' : ''}">${speakers.map((s, i) => `<div class="person" data-sp="${esc(s)}"><span class="face" style="--h:${(i * 97 + 200) % 360}" aria-hidden="true">${esc((s[0] || '?').toUpperCase())}</span><span class="small">${esc(s)}</span></div>`).join('')}</div>
       ${statusBox('🔊', 'Playing…', '<div class="pbar" role="progressbar" aria-label="Recording progress"><i id="pb" style="transition:none"></i></div><div class="tline small muted"><span id="tcur">0:00</span><span id="ttot">0:00</span></div>')}
       <p id="now" class="small muted" style="text-align:center"></p>
       <div id="fallback" hidden></div>
       ${mock ? '' : '<div class="row" style="justify-content:center"><button class="btn" id="replay" hidden>↻ Replay</button></div>'}
     </div>`);
-    const go = () => { stopAudio(); questions(0); };
+    const go = () => { stopAudio(); if (p.menu) menuPage(); else questions(0); };
     setNext(mock ? null : go);
     /* timeline: the clock runs in real time from the first word; the total starts as an estimate from the script
        (about 2.5 words a second) and is corrected at each speaker turn from how fast the voices really speak */
@@ -2272,7 +2332,7 @@ function renderListening(data, p){
       <div class="card">
         <p class="small muted">Question ${num} of ${total}</p>
         <p class="ihead">Choose the best answer to each question.</p>
-        <div class="opts">${q.options.map((o,j) => `<label class="opt"><input type="radio" name="lq" value="${j}" ${picked[seg][k] === j ? 'checked' : ''}><span>${esc(o)}</span></label>`).join('')}</div>
+        <div class="opts${q.emojis ? ' picopts' : ''}">${q.options.map((o,j) => `<label class="opt"><input type="radio" name="lq" value="${j}" ${picked[seg][k] === j ? 'checked' : ''}>${q.emojis ? `<span class="picopt" role="img" aria-label="${esc(o)}">${esc(q.emojis[j])}</span>` : `<span>${esc(o)}</span>`}</label>`).join('')}</div>
       </div></div>`);
     let moved = false;
     const advance = () => {
@@ -2280,7 +2340,7 @@ function renderListening(data, p){
       picked[seg][k] = chosen('lq');
       stopAudio(); clearTimers(); $$('.modalback').forEach(m => m.remove());
       if (k < qs.length - 1) questions(k + 1);
-      else if (seg < segs.length - 1) { seg++; listen(); }
+      else if (seg < segs.length - 1) { seg++; between(); }
       else finish();
     };
     setNext(() => { if (chosen('lq') == null) confirmSkip(SKIP_MSG, advance); else advance(); });
@@ -2295,8 +2355,11 @@ function renderListening(data, p){
       pb.style.width = Math.min(100, el / qTot * 100).toFixed(1) + '%';
       c.textContent = fmt(qEnd ? Math.round(el) : Math.floor(el)); t.textContent = fmt(Math.round(qTot));
     };
+    /* the 30 seconds include the question itself, as in the official test */
+    let clockOn = false;
+    const clock = () => { if (mock && !clockOn) { clockOn = true; partTimerSecs(30, advance); } };
     const qStart = () => {
-      if (qT0 != null) return; qT0 = Date.now();
+      if (qT0 != null) return; qT0 = Date.now(); clock();
       const id = setInterval(() => { if (!$('#pb') || qEnd) return clearInterval(id); qDraw(); }, 200);
       run.timers.push(() => clearInterval(id));
     };
@@ -2306,10 +2369,23 @@ function renderListening(data, p){
       const pb = $('#pb'); if (pb) pb.style.width = '100%';
       const l = $('#sbLabel'); if (l) l.textContent = failed ? 'Read the question below' : 'Finished';
       if (failed) { const t = $('#qtext'); if (t) t.hidden = false; }
-      if (mock) partTimerSecs(30, advance);
+      clock();
     };
     playQuestion(qTexts, num - 1, qStart)
       .then(() => afterAudio(false), () => afterAudio(true));
+  }
+  function menuPage(){
+    const flat = segs.flatMap((s, si) => s.questions.map((q, k) => ({q, si, k})));
+    shell(`<div class="card menus"><p class="ihead">Pick the best way to ${p.key === 'L5' ? 'answer each question' : 'complete each statement'} from its drop-down menu (▾).</p>
+      ${flat.map((x, i) => `<p class="mline"><span class="qn">${i + 1}</span><span>${esc(x.q.q)} <select class="gap" data-li="${i}" aria-label="Answer to question ${i + 1}"><option value="">&nbsp;</option>${x.q.options.map((o, j) => `<option value="${j}">${esc(o)}</option>`).join('')}</select></span></p>`).join('')}</div>`);
+    let sent = false;
+    const submit = () => {
+      if (sent || S.run !== run) return; sent = true;
+      $$('select[data-li]').forEach(el => { const x = flat[+el.dataset.li]; picked[x.si][x.k] = el.value === '' ? null : +el.value; });
+      clearTimers(); $$('.modalback').forEach(m => m.remove()); finish();
+    };
+    setNext(() => $$('select[data-li]').some(el => el.value === '') ? confirmSkip(SKIP_MSG, submit) : submit());
+    if (mock) partTimer(p.menu, submit);
   }
   function finish(){
     const items = []; segs.forEach((s, si) => s.questions.forEach((q, k) => items.push({...q, chosen:picked[si][k]})));
@@ -2318,31 +2394,51 @@ function renderListening(data, p){
   intro();
 }
 
+/* the Part 2 diagram: a flyer of picture cards; tests saved before that have a table */
+function diagramHTML(g){
+  if (!g || typeof g !== 'object') return '';
+  const head = `<h3>${esc(g.title || 'Diagram')}</h3>`;
+  const cards = (Array.isArray(g.cards) ? g.cards : []).filter(c => c && c.name && Array.isArray(c.facts) && c.facts.length);
+  if (cards.length > 1) return `<div class="flyer">${head}${g.tagline ? `<p class="small muted">${esc(g.tagline)}</p>` : ''}
+    <div class="fcards">${cards.map(c => `<div class="fcard"><div class="fpic" aria-hidden="true">${esc([...String(c.emoji || '')].slice(0, 5).join(''))}</div><p><b>${esc(c.name)}</b></p>${c.intro ? `<p class="small">${esc(c.intro)}</p>` : ''}<ul class="tight small">${c.facts.map(f => `<li>${esc(f)}</li>`).join('')}</ul>${c.price ? `<p class="small"><b>${esc(c.price)}</b></p>` : ''}</div>`).join('')}</div>
+    ${g.footer ? `<p class="small ffoot"><b>${esc(g.footer)}</b></p>` : ''}</div>`;
+  if (Array.isArray(g.columns) && Array.isArray(g.rows) && g.rows.length) return `${head}<div class="tablewrap"><table><tr>${g.columns.map(c => `<th>${esc(c)}</th>`).join('')}</tr>${g.rows.map(x => `<tr>${(Array.isArray(x) ? x : Object.values(x)).map(c => `<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</table></div>`;
+  return '';
+}
 /* reading: each part is split into pages like the real test, one question type per page */
 function renderReading(data, p){
   const run = S.run, qs = data.questions;
   const answers = qs.map(() => null);
   const blanks = {}; qs.forEach((q,i) => { if (q.blank != null) blanks[q.blank] = i; });
   const optList = i => qs[i].options.map((o,j) => `<option value="${j}" ${answers[i] === j ? 'selected' : ''}>${esc(o)}</option>`).join('');
-  const gapSel = n => { const i = blanks[n]; if (i == null) return "______"; return `<select class="gap" data-qi="${i}" aria-label="Blank ${n}"><option value="">(${n}) choose…</option>${optList(i)}</select>`; };
-  const plain = n => `<b>(${n}) ______</b>`;
+  const gapSel = n => { const i = blanks[n]; if (i == null) return "______"; return `<b class="gn">${gapNum(n)}.</b> <select class="gap" data-qi="${i}" aria-label="Blank ${gapNum(n)}"><option value="">&nbsp;</option>${optList(i)}</select>`; };
+  const plain = n => `<b>(${gapNum(n)}) ______</b>`;
   const para = (t, fill) => esc(t).split(/\n\s*\n|\n/).filter(x => x.trim()).map(x => `<p>${x.replace(/\[\[(\d+)\]\]/g, (_, n) => fill(+n))}</p>`).join('');
   const isGapPassage = ps => /\[\[\d+\]\]/.test((ps && ps.text) || '');
   const readPs = data.passages.filter(ps => !isGapPassage(ps));
   const gapPs = data.passages.filter(isGapPassage);
   const block = (ps, fill) => `<div class="pblock">${ps.heading ? `<h3>${esc(ps.heading)}</h3>` : ''}${para(ps.text || '', fill || plain)}</div>`;
-  const diag = data.diagram && Array.isArray(data.diagram.columns) ? `<div class="pblock"><h3>${esc(data.diagram.title || 'Diagram')}</h3><div class="tablewrap"><table><tr>${data.diagram.columns.map(c => `<th>${esc(c)}</th>`).join('')}</tr>${(data.diagram.rows||[]).map(r => `<tr>${(Array.isArray(r) ? r : Object.values(r)).map(c => `<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</table></div></div>` : '';
+  const diag = diagramHTML(data.diagram) && `<div class="pblock">${diagramHTML(data.diagram)}</div>`;
   // a blank only becomes an in-text menu if its number really appears in the text; any other blank is asked as a normal question
   const markers = new Set(gapPs.flatMap(ps => [...(ps.text || '').matchAll(/\[\[(\d+)\]\]/g)].map(m => +m[1])));
   let mcIdx = qs.map((q,i) => i).filter(i => qs[i].blank == null || !markers.has(qs[i].blank));
   let gapIdx = qs.map((q,i) => i).filter(i => qs[i].blank != null && markers.has(qs[i].blank));
+  // one count for the whole part: Part 2 starts with its blanks, the other parts with their questions
+  const firstNum = gapIdx.length && p.key === 'R2' ? gapIdx.length : 0;
+  const gapNum = n => n + (p.key === 'R2' ? 0 : mcIdx.length);
   const what = {R1:'message', R2:'diagram', R3:'article', R4:'article'}[p.key] || 'text';
-  const leftBase = `<p class="ihead">Read this ${what}.</p>` + (p.key === 'R2' ? diag + readPs.map(ps => block(ps)).join('') : readPs.map(ps => block(ps)).join('') + diag);
+  const leftBase = `<p class="ihead">Read this ${what}.</p>` + (p.key === 'R2' ? diag + readPs.map(ps => block(ps)).join('')
+    : p.key === 'R3' ? readPs.map((ps, k) => `<div class="pblock">${para(ps.text || '', plain).replace('<p>', `<p><b>${'ABCDEFGH'[k]}.</b> `)}</div>`).join('') + '<p><b>E.</b> Not given in any of these paragraphs.</p>'
+    : readPs.map(ps => block(ps)).join('') + diag);
   const mcIntro = p.key === 'R3'
     ? 'For each statement, pick the paragraph (A, B, C or D) where that information appears. Pick E if none of the paragraphs contains it.'
-    : 'Answer each question by picking the best choice from its menu (▾), based on what you read.';
-  const firstNum = gapIdx.length && p.key === 'R2' ? gapIdx.length : 0;   // Part 2 numbers its questions after the 5 blanks
-  const mcList = () => mcIdx.map((i,k) => `<div class="q"><p class="qtext"><span class="qn">${firstNum + k + 1}</span><span>${esc(qs[i].q || ('Blank ' + qs[i].blank))}</span></p><select class="gap mcsel" data-qi="${i}" aria-label="Answer to question ${firstNum + k + 1}"><option value="">Choose…</option>${optList(i)}</select></div>`).join('');
+    : 'Pick the best choice from each menu (▾), based on what you read.';
+  const letters = i => qs[i].options.map((o,j) => `<option value="${j}" ${answers[i] === j ? 'selected' : ''}>${'ABCDE'[j] || j + 1}</option>`).join('');
+  const mcList = () => mcIdx.map((i,k) => {
+    const num = firstNum + k + 1, stem = esc(qs[i].q || ('Blank ' + num));
+    const sel = `<select class="gap" data-qi="${i}" aria-label="Answer to question ${num}"><option value="">&nbsp;</option>${p.key === 'R3' ? letters(i) : optList(i)}</select>`;
+    return p.key === 'R3' ? `<p class="mline">${sel}<span><b>${num}.</b> ${stem}</span></p>` : `<p class="mline"><span class="qn">${num}</span><span>${stem} ${sel}</span></p>`;
+  }).join('');
   const gapIntro = p.key === 'R2'
     ? 'This email is about the diagram. Fill in each blank by picking the best word or phrase from its menu (▾).'
     : `Below is a ${p.key === 'R4' ? 'reader’s comment on the article' : 'reply to the message'}. Fill in each blank by picking the best word or phrase from its menu (▾).`;
@@ -2366,7 +2462,7 @@ function renderReading(data, p){
   const submit = () => {
     if (sent || S.run !== run) return; sent = true;
     save(); $$('.modalback').forEach(m => m.remove());
-    const items = qs.map((q,i) => ({...q, q: q.blank != null ? `Blank ${q.blank}` : q.q, chosen:answers[i]}));
+    const items = qs.map((q,i) => ({...q, q: q.blank != null ? `Blank ${gapNum(q.blank)}` : q.q, chosen:answers[i]}));
     finishPart({type:'mc', key:p.key, name:p.name, title:data.title, items, correct:items.filter(it => it.chosen === it.answer).length, total:items.length, reading:JSON.stringify({passages:data.passages, diagram:data.diagram || null})});
   };
   const next = () => { save(); $$('.modalback').forEach(m => m.remove()); if (pg < pages.length - 1) { pg++; show(); } else submit(); };
@@ -2488,10 +2584,10 @@ function renderWriting(data, p){
   const run = S.run;
   const info = p.key === 'W1' ? data.situation : data.context;
   const task = p.key === 'W1'
-    ? `<p class="ihead">Write an email of 150 to 200 words that covers all of these points:</p><ul class="tight">${(data.bullets||[]).map(b => `<li>${esc(b)}</li>`).join('')}</ul>`
-    : `<p class="ihead">Pick Option A or Option B and give your reasons, in 150 to 200 words.</p><div class="grid"><div class="optcard" style="cursor:default"><b>Option A</b><span>${esc(data.optionA)}</span></div><div class="optcard" style="cursor:default"><b>Option B</b><span>${esc(data.optionB)}</span></div></div>`;
+    ? `<p class="ihead">Write an email${data.to ? ' to ' + esc(data.to) : ''} of about 150-200 words. Cover all of these points:</p><ul class="tight">${(data.bullets||[]).map(b => `<li>${esc(b)}</li>`).join('')}</ul>`
+    : `<p class="ihead">Pick the option you prefer and explain the reasons for your choice. Write about 150-200 words.</p><div class="opts">${['A','B'].map(k => `<label class="opt"><input type="radio" name="wopt" value="${k}"><span><b>Option ${k}:</b> ${esc(String(data['option' + k]).replace(/^Option [AB]:\s*/i, ''))}</span></label>`).join('')}</div>`;
   const taskText = p.key === 'W1' ? `${data.situation} Write an email that: ${(data.bullets||[]).join('; ')}.` : `${data.context} Option A: ${data.optionA}. Option B: ${data.optionB}. Choose one and explain.`;
-  shell(`<div class="split"><div class="card sticky"><p class="ihead">The situation</p><p>${esc(info)}</p></div>
+  shell(`<div class="split"><div class="card sticky"><p class="ihead">Read this information.</p>${p.key === 'W2' && data.title ? `<p><b>${esc(data.title)}</b></p>` : ''}<p>${esc(info)}</p></div>
     <div class="card">${task}<textarea id="wresp" lang="en-CA" spellcheck="${S.ui.spell ? 'true' : 'false'}" autocorrect="off" autocomplete="off" aria-label="Your response" placeholder="Start typing your response…"></textarea>
     <div class="row between"><span id="wc" class="pill warn">0 words</span>
       <label class="toggle small" title="The real CELPIP Writing test has a spell checker that underlines misspelled words. It does not check grammar."><input type="checkbox" id="spellToggle" ${S.ui.spell ? 'checked' : ''}> Spell check <span class="muted" id="spellNote">${S.ui.spell ? '(on, as in the real test)' : '(off: extra challenge)'}</span></label></div></div></div>`);
@@ -2510,7 +2606,7 @@ function renderWriting(data, p){
   const submit = () => {
     if (sent || S.run !== run) return; sent = true;
     $$('.modalback').forEach(m => m.remove());
-    const r = {type:'task', kind:'writing', key:p.key, name:p.name, taskText, response:ta.value.trim(), wc:words(ta.value), mins:Math.round((Date.now()-started)/60000)};
+    const r = {type:'task', kind:'writing', key:p.key, name:p.name, taskText:taskText + (p.key === 'W2' && $('input[name="wopt"]:checked') ? ` The test taker selected Option ${$('input[name="wopt"]:checked').value}.` : ''), response:ta.value.trim(), wc:words(ta.value), mins:Math.round((Date.now()-started)/60000)};
     score(r, 'writing'); finishPart(r);
   };
   setNext(() => words(ta.value) === 0 ? confirmSkip('You haven’t written anything for this task yet. If you go on, it will be scored as blank.', submit) : submit());
@@ -2520,7 +2616,7 @@ function renderWriting(data, p){
 /* speaking */
 function renderSpeaking(task, p){
   const run = S.run, mock = run.mode === 'mock';
-  let phase = p.choose ? 'choose' : 'prep', choice = null, finished = false;
+  let phase = p.choose ? 'info' : 'prep', choice = null, finished = false;
   const imgHTML = () => {
     const im = task.img;
     if (im && typeof im === 'object' && im.art) return `<figure class="photo"><img class="scene" src="${esc(im.src)}" alt="Picture for this task"><figcaption class="small muted">Picture made with Google Gemini</figcaption></figure>`;
@@ -2533,15 +2629,17 @@ function renderSpeaking(task, p){
     return task.desc ? `<div class="note small"><b>Picture:</b> no picture could be made, so here is what it shows. ${esc(task.desc)}</div>` : '';
   };
   const details = o => `<ul class="small">${(o.details||[]).map(d => `<li>${esc(d)}</li>`).join('')}</ul>`;
-  const optCard = (o, k) => `<button class="optcard" data-choose="${k}" aria-pressed="${choice===k}" ${phase!=='choose'?'disabled':''}><b>${esc(o.name || 'Option '+k)}</b>${details(o)}</button>`;
+  const pic = o => o.emoji ? `<span class="fpic" aria-hidden="true">${esc([...String(o.emoji)].slice(0, 9).join(''))}</span>` : '';
+  const optCard = (o, k) => `<button class="optcard" data-choose="${k}" aria-pressed="${choice===k}" ${phase!=='choose'?'disabled':''}>${pic(o)}<b>${esc(o.name || 'Option '+k)}</b>${details(o)}</button>`;
   function promptHTML(){
     if (p.key === 'S5') {
-      if (phase === 'choose') return `<p class="ihead">${esc(task.situation)} Choose the option that you prefer.</p><div class="grid">${optCard(task.A,'A')}${optCard(task.B,'B')}</div>`;
+      if (phase === 'choose') return `<p class="ihead">${esc(task.situation)} Using the pictures and facts below, choose the option you prefer. Next, you will have to persuade someone that it is the better one.</p><p class="small muted">If you do not choose, the computer will choose for you. You do not need to speak yet.</p><div class="grid">${optCard(task.A,'A')}${optCard(task.B,'B')}</div>`;
       const mine = choice === 'B' ? task.B : task.A, other = choice === 'B' ? task.A : task.B;
-      return `<p class="ihead">${esc(task.persuade)}</p><div class="grid"><div class="optcard" style="cursor:default;border-color:var(--accent)"><span class="small muted">Your choice</span><b>${esc(mine.name)}</b>${details(mine)}</div><div class="optcard" style="cursor:default"><span class="small muted">Their choice</span><b>${esc(other.name)}</b>${details(other)}</div></div>`;
+      return `<p class="ihead">${esc(task.persuade)}</p><div class="grid"><div class="optcard" style="cursor:default;border-color:var(--accent)"><span class="small muted">Your choice</span>${pic(mine)}<b>${esc(mine.name)}</b>${details(mine)}</div><div class="optcard" style="cursor:default"><span class="small muted">Their choice</span>${pic(other)}<b>${esc(other.name)}</b>${details(other)}</div></div>`;
     }
     let h = `<p class="ihead">${esc(task.prompt)}</p>`;
     if (task.options) h += `<ul class="tight">${task.options.map(o => `<li>${esc(o)}</li>`).join('')}</ul>`;
+    if (task.either) h += `<div class="either"><p><b>Choose ONE:</b></p><p><b>EITHER</b></p><p>${esc(task.either[0])}</p><p><b>OR</b></p><p>${esc(task.either[1])}</p></div>`;
     if (task.extra) h += `<p><b>${esc(task.extra)}</b></p>`;
     return h + imgHTML();
   }
@@ -2560,13 +2658,18 @@ function renderSpeaking(task, p){
     </div>`;
   }
   function draw(){
+    if (phase === 'info') {
+      shell('<div class="card spk"><p class="ihead">Instructions</p><p>This task has THREE parts:</p><ol class="tight"><li>Choose an option</li><li>Preparation time</li><li>Speaking</li></ol><p>Click NEXT to continue.</p></div>');
+      setNext(() => { phase = 'choose'; draw(); });
+      return;
+    }
     shell(`<div class="card spk">${promptHTML()}${boxHTML()}${phase === 'speak' ? answerHTML() : ''}</div>`);
     const pi = $('#phaseinfo');
     if (pi) { pi.hidden = false; pi.innerHTML = `${p.choose ? `Selection: <b>${p.choose} seconds</b> · ` : ''}Preparation: <b>${p.prep} seconds</b> · Recording: <b>${p.speak} seconds</b>`; }
     const el = $('#ptime');
     if (phase === 'choose') {
       $$('[data-choose]').forEach(b => b.onclick = () => { choice = b.dataset.choose; $$('[data-choose]').forEach(x => x.setAttribute('aria-pressed', x.dataset.choose === choice)); });
-      const go = () => { clearTimers(); if (!choice) choice = 'A'; phase = 'prep'; draw(); };
+      const go = () => { clearTimers(); if (!choice) choice = Math.random() < 0.5 ? 'A' : 'B'; phase = 'prep'; draw(); };
       countdown(p.choose, el, go, 10);
       setNext(mock ? null : go);
     } else if (phase === 'prep') {
@@ -2690,9 +2793,9 @@ function fbHTML(r, i){
 function readingText(r){
   if (!r.reading) return '';
   try {
-    const d = JSON.parse(r.reading), g = d.diagram, right = {}; r.items.forEach(it => { if (it.blank != null) right[it.blank] = it.options[it.answer]; });
-    const para = t => esc(t).split(/\n+/).filter(x => x.trim()).map(x => `<p>${x.replace(/\[\[(\d+)\]\]/g, (_, n) => `<b>(${n}) ${esc(right[n] ?? '______')}</b>`)}</p>`).join('');
-    const table = g && Array.isArray(g.columns) ? `<p><b>${esc(g.title || 'Diagram')}</b></p><div class="tablewrap"><table><tr>${g.columns.map(c => `<th>${esc(c)}</th>`).join('')}</tr>${(g.rows || []).map(x => `<tr>${(Array.isArray(x) ? x : Object.values(x)).map(c => `<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</table></div>` : '';
+    const d = JSON.parse(r.reading), g = d.diagram, right = {}, num = {}; r.items.forEach(it => { if (it.blank != null) { right[it.blank] = it.options[it.answer]; num[it.blank] = (/^Blank (\d+)$/.exec(it.q) || [])[1]; } });
+    const para = t => esc(t).split(/\n+/).filter(x => x.trim()).map(x => `<p>${x.replace(/\[\[(\d+)\]\]/g, (_, n) => `<b>(${num[n] || n}) ${esc(right[n] ?? '______')}</b>`)}</p>`).join('');
+    const table = diagramHTML(g);
     return `<details><summary>Reading text (correct words in the blanks)</summary><div class="transcript small">${table}${d.passages.map(p => (p.heading ? `<p><b>${esc(p.heading)}</b></p>` : '') + para(p.text || '')).join('')}</div></details>`;
   } catch(e) { return ''; }
 }

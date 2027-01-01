@@ -975,7 +975,10 @@ Mix for the 6 multiple-choice questions: 3 or 4 about facts that must be worked 
   R2:`Part 2: Reading to Apply a Diagram. "diagram": a flyer or set of picture cards comparing 4 options, NOT a table: {"title":"business or topic name","tagline":"short line under the title, or empty","cards":[{"name":"option name","emoji":"one emoji that pictures it","intro":"one short line, or empty","facts":["3 to 5 short facts of 2 to 9 words"],"price":"price and size, time or duration"}],"footer":"one line with an offer, a deadline or how to order, or empty"}. The facts are not in the same order on every card and not every card gives the same kind of fact, so the reader has to search. Include conditions such as "weekdays only", "after 6 p.m.", "+$15 delivery" or "members save 10%", so options are close and easy to confuse. passages[0]: an email (140-170 words) in which someone writes about these options, with exactly 5 gaps [[1]] to [[5]]; filling each gap requires reading the diagram, and the best answer may be what options have in common, how two of them compare, or what the writer therefore prefers. questions: 5 gap questions ("blank": 1 to 5, "q": "", 4 options each), then 3 multiple-choice questions ("blank": null). 8 questions in total.
 Mix for the 3 multiple-choice questions: they need the whole email, for example who the writer probably is or how the people know each other, the main purpose of the email or the plan, the writer's attitude, or how the writer probably got the flyer. None may simply repeat a fact from one card.`,
   R3:`Part 3: Reading for Information. passages: exactly 4 paragraphs with headings "A", "B", "C", "D" (each 85-120 words) forming one informational article. questions: 9 statements ("q" is the statement, a complete sentence, "blank": null), each with options exactly ["A","B","C","D","E: Not given in any paragraph"] (5 options). "answer" is the index of the paragraph containing that information, or 4 if no paragraph does. Paraphrase; never repeat the paragraph wording. "diagram": null.
-Mix for the 9 statements: some about one precise detail, and at least 3 that sum up an idea from a whole paragraph or need two sentences put together. A "not given" statement must sound believable and use words and ideas from the article (for example claim a cause, a comparison or an effect the article never states), and must not be stated or clearly implied anywhere.`,
+Mix for the 9 statements: some about one precise detail, and at least 3 that sum up an idea from a whole paragraph or need two sentences put together. A "not given" statement must sound believable and use words and ideas from the article (for example claim a cause, a comparison or an effect the article never states), and must not be stated or clearly implied anywhere.
+STATEMENTS, NOT QUESTIONS: in this part the test taker decides which paragraph gives the information in a statement. So every "q" is a claim that ends with a full stop. It never ends with a question mark, never starts with a question word (what, which, how, why, who, when, where) and never says "according to the text" or "the paragraph". It gives the information itself and does not ask for it.
+Right: "Warm spells could bring a game to a sudden stop." / "Residents raised much of the money for new buildings themselves."
+Wrong: "What problem did early players face?" / "How were new buildings paid for?"`,
   R4:`Part 4: Reading for Viewpoints. passages[0]: a news or magazine article (340-400 words) presenting two or more viewpoints on a public issue. passages[1]: a reader's comment (95-135 words) responding to the article with exactly 5 gaps [[1]] to [[5]]. questions: 5 multiple-choice questions about the article ("blank": null), then 5 gap questions ("blank": 1 to 5, "q": "", 4 options each). 10 questions in total. "diagram": null.
 Mix for the 5 multiple-choice questions, in the order that suits the article: what the article is mainly about; what one named person believes or predicts would happen; who would probably agree with a named person, or what a person's reaction shows; what one paragraph does in the article, or an exact detail; and what the author's tone supports or the result showed.
 The comment: the reader has a personal connection to the issue and agrees with one person in the article on one point but not on another. The gaps are mostly phrases of 3 to 8 words that report what a named person thinks or give the reader's own position, and one gap may be a linking phrase that shows agreement or disagreement.`
@@ -990,10 +993,10 @@ Create CELPIP Reading ${READ_FORMAT[p.key]}${extra ? '\n' + extra : ''}${p.key =
 Topic idea (adapt freely): ${readingTopic(p.key)}.${avoidRecent('R:' + p.key)}
 Separate paragraphs inside a passage with \\n\\n. ${p.key === 'R3' ? '' : MC_RULES}
 Keep every text inside its word range: the real texts are this short but dense.
-Difficulty: match the real CELPIP Reading test, which most practice material makes too easy. Pack the texts with specific details that are easy to mix up: several dates, times, prices, numbers, names and places; conditions and exceptions ("only if", "except on weekends", "unless"); plans or opinions that change partway through; and two or three similar options. Detail questions should test those details exactly, so a reader who only skims gets them wrong; the other questions test understanding of the whole text (tone, purpose, main idea, who would agree), so a reader who only hunts for matching words gets them wrong too. Use moderately complex texts with some less familiar topics. At least a third of the questions must need inference: combining information from two places in the text or from both texts, the writer's attitude or purpose, or the relationship between writer and reader. Paraphrase everything: the correct option must not copy the wording of the text. Wrong options must be tempting: they reuse words and details from the text but do not match its meaning, are true but do not answer the question, or are only partly true.
-Fill-in-the-blank (gap) questions must be as hard as the real test: all 4 options are the same kind of word or phrase and every one fits the sentence grammatically, so grammar alone never gives the answer. The right option depends on meaning found elsewhere: a detail, opinion or change of plan in the first text (or in the diagram), often several sentences away from the gap. Use short phrases as options as often as single words. Wrong options are words or ideas from the texts used in the wrong place, near-synonyms with the wrong nuance (positive instead of negative, certain instead of unsure, before instead of after), or what someone said earlier but later changed.
+${p.key === 'R3' ? `Difficulty: match the real CELPIP Reading test, which most practice material makes too easy. Pack the paragraphs with specific details that are easy to mix up (dates, numbers, names, places, causes, exceptions), and let two or three paragraphs touch on the same idea, so that matching a word is not enough to find the right paragraph. Use moderately complex text with some less familiar vocabulary. Each statement fits one paragraph only.` : `Difficulty: match the real CELPIP Reading test, which most practice material makes too easy. Pack the texts with specific details that are easy to mix up: several dates, times, prices, numbers, names and places; conditions and exceptions ("only if", "except on weekends", "unless"); plans or opinions that change partway through; and two or three similar options. Detail questions should test those details exactly, so a reader who only skims gets them wrong; the other questions test understanding of the whole text (tone, purpose, main idea, who would agree), so a reader who only hunts for matching words gets them wrong too. Use moderately complex texts with some less familiar topics. At least a third of the questions must need inference: combining information from two places in the text or from both texts, the writer's attitude or purpose, or the relationship between writer and reader. Paraphrase everything: the correct option must not copy the wording of the text. Wrong options must be tempting: they reuse words and details from the text but do not match its meaning, are true but do not answer the question, or are only partly true.
+Fill-in-the-blank (gap) questions must be as hard as the real test: all 4 options are the same kind of word or phrase and every one fits the sentence grammatically, so grammar alone never gives the answer. The right option depends on meaning found elsewhere: a detail, opinion or change of plan in the first text (or in the diagram), often several sentences away from the gap. Use short phrases as options as often as single words. Wrong options are words or ideas from the texts used in the wrong place, near-synonyms with the wrong nuance (positive instead of negative, certain instead of unsure, before instead of after), or what someone said earlier but later changed.`}
 Reply with only JSON:
-{"title":"short title","passages":[{"heading":"...","text":"..."}],"diagram":null,"questions":[{"blank":null,"q":"...","options":["...","...","...","..."],"answer":0,"explanation":"short reason pointing to the text"}]}`;
+{"title":"short title","passages":[{"heading":"...","text":"..."}],"diagram":null,"questions":[{"blank":null,${p.key === 'R3' ? '"q":"A statement that ends with a full stop.","options":["A","B","C","D","E: Not given in any paragraph"]' : '"q":"...","options":["...","...","...","..."]'},"answer":0,"explanation":"short reason pointing to the text"}]}`;
 }
 function writingPrompt(p){
   if (p.key === 'W1') return `${GEN}
@@ -1142,6 +1145,29 @@ async function fitLength(d, p){
   }
   return d;
 }
+/* Reading Part 3 uses statements to match to a paragraph. Any that come back as questions are rewritten */
+const isQuestion = t => /\?/.test(t) || /^\W*(according to [^,]*, *)?(what|which|how|why|who|whom|whose|when|where)\b(?![^,]*,)/i.test(String(t || ''));
+async function fixStatements(d){
+  for (let t = 0; t < 2; t++) {
+    const bad = d.questions.map((q, i) => i).filter(i => isQuestion(d.questions[i].q));
+    if (!bad.length) break;
+    try {
+      const x = await askJSON(`A CELPIP Reading Part 3 test was written with questions, but this part needs statements that the test taker matches to a paragraph. Rewrite each item below as ONE statement: a complete sentence of 8 to 20 words that gives the information itself and ends with a full stop. No question mark, no question word at the start, no "according to the text".
+"paragraph" says where the information is. For A, B, C or D, state what that paragraph says in answer to the question, in other words than the paragraph, so that it is true for that paragraph only. For "not given", write a believable claim on the same subject that no paragraph states or implies.
+Example: "What problem did early players face?" becomes "Warm spells could bring a game to a sudden stop."
+ARTICLE:
+${d.passages.map((ps, k) => 'ABCD'[k] + '. ' + ps.text).join('\n\n')}
+ITEMS:
+${JSON.stringify(bad.map(i => ({n:i + 1, item:d.questions[i].q, paragraph:'ABCD'[d.questions[i].answer] || 'not given'})))}
+Reply with only JSON, one entry per item: {"statements":[{"n":1,"q":"The statement.","explanation":"short reason pointing to the paragraph, or why it is not given"}]}`, {task:'gen'});
+      (x && Array.isArray(x.statements) ? x.statements : []).forEach(r => {
+        const i = r ? +r.n - 1 : -1, q = r && typeof r.q === 'string' ? r.q.trim() : '';
+        if (bad.includes(i) && q && !isQuestion(q)) d.questions[i] = {...d.questions[i], q, explanation:r.explanation || d.questions[i].explanation};
+      });
+    } catch(e) { console.warn('Could not rewrite the questions as statements', e); break; }
+  }
+  return d;
+}
 async function genPart(section, p, run){
   if (section === 'listening') {
     const d = await askJSON(listeningPrompt(p), {task:'gen'});
@@ -1161,6 +1187,7 @@ async function genPart(section, p, run){
     const n = p.key === 'R3' ? 5 : 4;
     d.questions = d.questions.filter(q => validMC(q, n)).map(q => ({...q, answer:+q.answer, blank: q.blank == null || q.blank === '' ? null : +q.blank}));
     if (!d.questions.length) throw {code:'bad_content'};
+    if (p.key === 'R3') await fixStatements(d);
     if (p.key === 'R2' && !diagramHTML(d.diagram)) throw {code:'bad_content'};
     remember('R:' + p.key, d.title || ((d.passages || [])[0] || {}).heading);
     return d;

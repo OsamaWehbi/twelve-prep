@@ -947,7 +947,7 @@ const MC_RULES = `Each multiple-choice question has exactly 4 options and one co
 /* how each Listening part asks its questions, as in the official samples */
 const HEARD_Q = 'QUESTION STYLE: each "q" is a normal question that is only heard, never shown, so keep it short and clear (6 to 16 words). Options are short, usually 1 to 8 words, all in the same form (all reasons with "because", all feelings, all actions, or all short sentences).';
 const LISTEN_STYLE = {
-  L1:HEARD_Q + ` Exactly ONE question, in the first section, has PICTURES as its options: it asks about a place, an object or an activity (for example where someone wants to go, or what someone was doing). For that question only, "options" are plain descriptions of 2 to 5 words and "emojis" is an array of 4 strings, each 1 to 3 emoji that clearly picture the matching option; the four pictures must be easy to tell apart, and all four things should come up in or fit the conversation. In every other question "emojis" is null.`,
+  L1:HEARD_Q,
   L2:HEARD_Q,
   L3:HEARD_Q,
   L4:'QUESTION STYLE: each "q" is the beginning of a sentence about the news item, with no question mark and no blank at the end (for example "The news item is about" or "The two other families"). Each option finishes that sentence in 1 to 8 words, reads as natural, correct grammar after "q", and ends with a period. The first one asks what the news item is about.',
@@ -967,7 +967,7 @@ Question order: as in the real test, questions come in the same order as their a
 "quote": for every question, copy 5 to 15 words in a row, exactly as written, from the one script line that gives the answer${segs.length > 1 ? ' (a line of the same segment)' : ''}; use null only for a question about the whole recording.
 ${LISTEN_STYLE[p.key]}
 Reply with only JSON:
-{"title":"short title","context":"One sentence the test taker reads before listening, e.g. You will hear a conversation between a tenant and a property manager.","segments":[{"script":[{"speaker":"Name","gender":"female","text":"..."}],"questions":[{"q":"...","options":["...","...","...","..."],"answer":0,"quote":"exact words from the script","explanation":"Why, quoting the audio briefly"${p.key === 'L1' ? ',"emojis":null' : ''}}]}]}`;
+{"title":"short title","context":"One sentence the test taker reads before listening, e.g. You will hear a conversation between a tenant and a property manager.","segments":[{"script":[{"speaker":"Name","gender":"female","text":"..."}],"questions":[{"q":"...","options":["...","...","...","..."],"answer":0,"quote":"exact words from the script","explanation":"Why, quoting the audio briefly"}]}]}`;
 }
 const READ_FORMAT = {
   R1:`Part 1: Reading Correspondence. passages[0]: a personal or semi-formal email (340-380 words) with a heading line like "From: ... / Subject: ...". passages[1]: a reply email (100-130 words) containing exactly 5 gaps written [[1]] to [[5]]. questions: first 6 multiple-choice questions about passages[0] (each with "blank": null), then 5 gap questions with "blank": 1 to 5 and "q": "" whose 4 options are words or short phrases; only one fits the meaning of both emails. 11 questions in total. "diagram": null.
@@ -1088,11 +1088,6 @@ description: 90-150 words in plain English: who and what is where (left, centre,
 function validMC(q, n=4){
   return q && typeof q === 'object' && Array.isArray(q.options) && q.options.length === n && Number.isInteger(+q.answer) && +q.answer >= 0 && +q.answer < n;
 }
-/* picture answers: only when there are four different pictures */
-function pictureOpts(q){
-  const e = Array.isArray(q.emojis) ? q.emojis.map(x => String(x || '').trim()) : [];
-  return e.length === 4 && e.every(x => x && x.length <= 40 && !/[a-z]/i.test(x)) && new Set(e).size === 4 ? e : null;
-}
 /* AI models often write much less than asked, so the words are counted; a script outside the range goes back to be
    lengthened or shortened with its questions kept. Never fails: the version closest to the range is used */
 const wordCount = segs => segs.reduce((n, s) => n + s.script.reduce((m, l) => m + String(l.text).split(/\s+/).filter(Boolean).length, 0), 0);
@@ -1153,7 +1148,7 @@ async function genPart(section, p, run){
     if (!d || !Array.isArray(d.segments)) throw {code:'bad_content'};
     d.segments = d.segments.filter(s => Array.isArray(s.script) && s.script.length).map(s => ({
       script: cleanScript(s.script),
-      questions: (s.questions||[]).filter(q => validMC(q)).map(q => ({...q, answer:+q.answer, emojis:pictureOpts(q)}))
+      questions: (s.questions||[]).filter(q => validMC(q)).map(q => ({...q, answer:+q.answer, emojis:null}))
     })).filter(s => s.questions.length);
     if (!d.segments.length) throw {code:'bad_content'};
     alignQuestions(await fitLength(alignQuestions(d), p));

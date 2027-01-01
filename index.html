@@ -962,10 +962,12 @@ Format: ${p.desc}
 Topic idea (adapt freely): ${listeningTopic(p.key)}.${avoidRecent('L:' + p.key)}
 ${segs.length > 1 ? `Return ${segs.length} segments (the conversation continues across them). Questions per segment: ${segs.join(', ')}.` : `Return 1 segment with ${segs[0]} questions.`}
 Script: natural spoken English with contractions, ${p.words} words in total across all segments (at least the lower number, count as you write; a shorter script is rejected: real CELPIP recordings are long, several minutes each, and full of details such as times, prices, names, changes of plan and opinions that the questions test). ${p.speakers} Each script line is one speaker turn. Give each speaker a first name and a gender ("female" or "male").
-Questions: mix detail, inference, purpose and speaker-attitude questions, at the real CELPIP difficulty: at least a third need inference (what a speaker implies, feels or will probably do next) rather than a fact stated once. Wrong options should reuse words and details that really appear in the recording but do not answer the question, so choosing by matching words fails. Paraphrase; never repeat the exact wording of the answer from the script. They must not be answerable without listening. ${MC_RULES}
+Questions: mix detail, inference, purpose and speaker-attitude questions, at the real CELPIP difficulty: at least a third need inference (what a speaker implies, feels or will probably do next) rather than a fact stated once. Wrong options should reuse words and details that really appear in the recording but do not answer the question, so choosing by matching words fails. Paraphrase; never repeat the exact wording of the answer from the script. They must not be answerable without listening. Every question tests a different fact or idea; never ask the same thing twice in other words. ${MC_RULES}
+Question order: as in the real test, questions come in the same order as their answers are heard in the script. Only a question about the whole recording may come first or last.${segs.length > 1 ? ' The test taker answers the questions of a segment right after hearing that segment, so each question must be answered by the script of ITS OWN segment, never by an earlier or later one.' : ''}
+"quote": for every question, copy 5 to 15 words in a row, exactly as written, from the one script line that gives the answer${segs.length > 1 ? ' (a line of the same segment)' : ''}; use null only for a question about the whole recording.
 ${LISTEN_STYLE[p.key]}
 Reply with only JSON:
-{"title":"short title","context":"One sentence the test taker reads before listening, e.g. You will hear a conversation between a tenant and a property manager.","segments":[{"script":[{"speaker":"Name","gender":"female","text":"..."}],"questions":[{"q":"...","options":["...","...","...","..."],"answer":0,"explanation":"Why, quoting the audio briefly"${p.key === 'L1' ? ',"emojis":null' : ''}}]}]}`;
+{"title":"short title","context":"One sentence the test taker reads before listening, e.g. You will hear a conversation between a tenant and a property manager.","segments":[{"script":[{"speaker":"Name","gender":"female","text":"..."}],"questions":[{"q":"...","options":["...","...","...","..."],"answer":0,"quote":"exact words from the script","explanation":"Why, quoting the audio briefly"${p.key === 'L1' ? ',"emojis":null' : ''}}]}]}`;
 }
 const READ_FORMAT = {
   R1:`Part 1: Reading Correspondence. passages[0]: a personal or semi-formal email (340-380 words) with a heading line like "From: ... / Subject: ...". passages[1]: a reply email (100-130 words) containing exactly 5 gaps written [[1]] to [[5]]. questions: first 6 multiple-choice questions about passages[0] (each with "blank": null), then 5 gap questions with "blank": 1 to 5 and "q": "" whose 4 options are words or short phrases; only one fits the meaning of both emails. 11 questions in total. "diagram": null.
@@ -1100,12 +1102,32 @@ function lengthPrompt(p, d, n, lo, hi){
   return `${GEN}
 This is the script of a CELPIP Listening recording (${p.name}) with its questions. It has ${n} words but must have ${lo} to ${hi} words in total${d.segments.length > 1 ? `, shared about evenly between its ${d.segments.length} segments` : ''}.
 Rewrite the COMPLETE script ${longer ? `about ${goal - n} words longer: keep the story and add new exchanges all through it (more details, reasons, small disagreements, examples, questions and reactions), not filler or repetition` : `about ${n - goal} words shorter: cut side details that no question needs`}.
-Keep the same speakers, names and genders, the same order of events, and every fact the questions and their explanations depend on. Each question must still have exactly the same one correct answer, and nothing new may make another option correct.
+Keep the same speakers, names and genders, the same order of events, and every fact the questions and their explanations depend on. Keep the words of every "quote" exactly as they are${d.segments.length > 1 ? ' and in the same segment' : ''}. Each question must still have exactly the same one correct answer, and nothing new may make another option correct.
 ${p.speakers} Natural spoken English with contractions. Each script line is one speaker turn.
 CURRENT CONTENT:
-${JSON.stringify({segments:d.segments.map(s => ({script:s.script, questions:s.questions.map(q => ({q:q.q, options:q.options, answer:q.answer, explanation:q.explanation}))}))})}
+${JSON.stringify({segments:d.segments.map(s => ({script:s.script, questions:s.questions.map(q => ({q:q.q, options:q.options, answer:q.answer, quote:q.quote || null, explanation:q.explanation}))}))})}
 Reply with only JSON, the full new script and no questions, with exactly ${d.segments.length} segment${d.segments.length > 1 ? 's' : ''}:
 {"segments":[{"script":[{"speaker":"Name","gender":"female","text":"..."}]}]}`;
+}
+/* puts every question after the section that answers it, in the order the answers are heard. The place comes from the
+   "quote" each question carries; a question whose quote is missing or not found stays where the AI put it */
+const plainWords = t => ' ' + String(t || '').toLowerCase().replace(/['\u2018\u2019]/g, '').replace(/[^a-z0-9]+/g, ' ').trim() + ' ';
+function alignQuestions(d){
+  const texts = d.segments.map(s => plainWords(s.script.map(l => l.text).join(' ')));
+  const find = (q, i) => {   /* [section, place in it]; its own section is tried first */
+    const w = plainWords(q.quote); if (w.trim().split(' ').length < 3) return null;
+    for (const j of [i, ...texts.keys()]) { const at = texts[j].indexOf(w); if (at >= 0) return [j, at]; }
+    return null;
+  };
+  const moved = d.segments.map(() => []), lists = d.segments.map(() => []);
+  d.segments.forEach((s, i) => s.questions.forEach(q => { const f = find(q, i); (f && f[0] !== i ? moved[f[0]] : lists[i]).push({q, at:f ? f[1] : null}); }));
+  /* never leave a section without questions */
+  if (lists.some((l, i) => !(l.length + moved[i].length))) return d;
+  d.segments = d.segments.map((s, i) => {
+    const all = lists[i].concat(moved[i]), known = all.filter(x => x.at != null).sort((a, b) => a.at - b.at);
+    return {...s, questions:all.map(x => x.at == null ? x.q : known.shift().q)};
+  });
+  return d;
 }
 async function fitLength(d, p){
   const [lo, hi] = p.words.split('-').map(Number);
@@ -1134,7 +1156,7 @@ async function genPart(section, p, run){
       questions: (s.questions||[]).filter(q => validMC(q)).map(q => ({...q, answer:+q.answer, emojis:pictureOpts(q)}))
     })).filter(s => s.questions.length);
     if (!d.segments.length) throw {code:'bad_content'};
-    await fitLength(d, p);
+    alignQuestions(await fitLength(alignQuestions(d), p));
     remember('L:' + p.key, d.title || (d.context || ''));
     return d;
   }
@@ -2424,7 +2446,7 @@ function renderListening(data, p){
   }
   function finish(){
     const items = []; segs.forEach((s, si) => s.questions.forEach((q, k) => items.push({...q, chosen:picked[si][k]})));
-    finishPart({type:'mc', key:p.key, name:p.name, title:data.title, items, correct:items.filter(it => it.chosen === it.answer).length, total:items.length, transcript:segs.flatMap(s => s.script)});
+    finishPart({type:'mc', key:p.key, name:p.name, title:data.title, items, correct:items.filter(it => it.chosen === it.answer).length, total:items.length, transcript:segs.flatMap((s, i) => s.script.map(l => segs.length > 1 ? {...l, sec:i + 1} : l))});
   }
   intro();
 }
@@ -2869,7 +2891,7 @@ function renderSummary(){
         ${r.unscored ? '<p class="small muted">This was the extra unscored part. The real test has one too, so you get used to the longer section; it did not count toward your level.</p>' : ''}
         <details><summary>Review answers</summary>${reviewHTML(r.items)}</details>
         ${readingText(r)}
-        ${r.transcript ? `<details><summary>Transcript</summary><div class="transcript small">${r.transcript.map(l => `<p><b>${esc(l.speaker)}:</b> ${esc(l.text)}</p>`).join('')}</div></details>` : ''}</div>`;
+        ${r.transcript ? `<details><summary>Transcript</summary><div class="transcript small">${r.transcript.map((l, i, a) => `${l.sec && (!i || a[i-1].sec !== l.sec) ? `<p><b>Section ${esc(l.sec)}</b></p>` : ''}<p><b>${esc(l.speaker)}:</b> ${esc(l.text)}</p>`).join('')}</div></details>` : ''}</div>`;
     } else body += `<div id="res-${i}">${fbHTML(r, i)}</div>`;
   });
   shell(body);
